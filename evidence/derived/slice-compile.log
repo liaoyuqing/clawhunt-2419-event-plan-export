@@ -1,0 +1,7 @@
+SLICE_COMPILE name=config.read_export_operator_id file=event_plan_export/config.py lines=40-52 exit=0 OK（去掉最小公共前导空白后独立编译；无需补语法骨架；报错行号 = 原文行 - 起始行 + 1）
+SLICE_COMPILE name=config.resolve_export_auth file=event_plan_export/config.py lines=173-194 exit=0 OK（去掉最小公共前导空白后独立编译；无需补语法骨架；报错行号 = 原文行 - 起始行 + 1）
+SLICE_COMPILE name=security.client_scope_of file=event_plan_export/security.py lines=180-196 exit=0 OK（去掉最小公共前导空白后独立编译；无需补语法骨架；报错行号 = 原文行 - 起始行 + 1）
+SLICE_COMPILE name=security.bearer_and_verify_token file=event_plan_export/security.py lines=116-175 exit=0 OK（去掉最小公共前导空白后独立编译；无需补语法骨架；报错行号 = 原文行 - 起始行 + 1）
+SLICE_COMPILE name=export_docx.whitelist_and_material_rows file=event_plan_export/services/export_docx.py lines=530-558 exit=0 OK（去掉最小公共前导空白后独立编译；无需补语法骨架；报错行号 = 原文行 - 起始行 + 1）
+SLICE_COMPILE name=export_docx.content_disposition file=event_plan_export/services/export_docx.py lines=483-503 exit=0 OK（去掉最小公共前导空白后独立编译；无需补语法骨架；报错行号 = 原文行 - 起始行 + 1）
+SLICE_COMPILE name=export_service.export_status_gate file=event_plan_export/services/export_service.py lines=87-118 exit=0 OK（去掉最小公共前导空白后独立编译；无需补语法骨架；报错行号 = 原文行 - 起始行 + 1）

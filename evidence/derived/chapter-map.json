@@ -1,0 +1,51 @@
+[
+  {
+    "section": "一、基本信息",
+    "how": "模板 2 列键值表 + BASIC_COLUMNS 白名单",
+    "func": "_fill_kv_table",
+    "file": "event_plan_export/services/export_docx.py",
+    "line": 597
+  },
+  {
+    "section": "二、议程表",
+    "how": "模板 5 列表头 + agenda 行",
+    "func": "_fill_list_table",
+    "file": "event_plan_export/services/export_docx.py",
+    "line": 608
+  },
+  {
+    "section": "三、分工表",
+    "how": "模板 3 列表头 + 草稿 JSON",
+    "func": "_fill_list_table",
+    "file": "event_plan_export/services/export_docx.py",
+    "line": 608
+  },
+  {
+    "section": "四、物料清单",
+    "how": "模板 3 列表头 + 白名单三列",
+    "func": "_fill_list_table",
+    "file": "event_plan_export/services/export_docx.py",
+    "line": 608
+  },
+  {
+    "section": "五、宣传节奏",
+    "how": "模板 4 列表头 + 草稿 JSON",
+    "func": "_fill_list_table",
+    "file": "event_plan_export/services/export_docx.py",
+    "line": 608
+  },
+  {
+    "section": "六、风险预案",
+    "how": "模板 3 列表头 + 草稿 JSON",
+    "func": "_fill_list_table",
+    "file": "event_plan_export/services/export_docx.py",
+    "line": 608
+  },
+  {
+    "section": "七、待确认事项",
+    "how": "模板 3 列表头 + 草稿 JSON",
+    "func": "_fill_list_table",
+    "file": "event_plan_export/services/export_docx.py",
+    "line": 608
+  }
+]

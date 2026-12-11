@@ -1,0 +1,36 @@
+============================= test session starts =============================
+platform win32 -- Python 3.11.16, pytest-8.4.2, pluggy-1.7.0 -- <repo>\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: <repo>
+configfile: pytest.ini
+plugins: anyio-4.16.0, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 16 items
+
+tests/test_export_auth_ready.py::test_token_mode_with_token_is_ready PASSED [  6%]
+tests/test_export_auth_ready.py::test_disabled_mode_without_app_env_passes PASSED [ 12%]
+tests/test_export_auth_ready.py::test_disabled_mode_in_production_exits_2[production] PASSED [ 18%]
+tests/test_export_auth_ready.py::test_disabled_mode_in_production_exits_2[prod] PASSED [ 25%]
+tests/test_export_auth_ready.py::test_disabled_mode_in_production_exits_2[ Production ] PASSED [ 31%]
+tests/test_export_auth_ready.py::test_token_mode_without_token_in_production_exits_2 PASSED [ 37%]
+tests/test_export_auth_ready.py::test_unset_mode_in_production_exits_2 PASSED [ 43%]
+tests/test_export_auth_ready.py::test_request_path_never_exits_wrong_token_returns_401_and_no_audit PASSED [ 50%]
+tests/test_export_auth_ready.py::test_request_path_correct_token_still_works_after_startup_gate PASSED [ 56%]
+tests/test_export_auth_ready.py::test_missing_operator_fails_fast_in_every_environment[None] PASSED [ 62%]
+tests/test_export_auth_ready.py::test_missing_operator_fails_fast_in_every_environment[production] PASSED [ 68%]
+tests/test_export_auth_ready.py::test_missing_operator_fails_fast_in_every_environment[prod] PASSED [ 75%]
+tests/test_export_auth_ready.py::test_explicit_operator_passes_every_environment PASSED [ 81%]
+tests/test_export_auth_ready.py::test_allow_switch_marks_audit_and_header PASSED [ 87%]
+tests/test_export_auth_ready.py::test_production_missing_operator_fails_fast_at_app_startup PASSED [ 93%]
+tests/test_export_auth_ready.py::test_missing_operator_at_request_time_returns_503_with_readable_body PASSED [100%]
+
+============================== warnings summary ===============================
+.venv\Lib\site-packages\fastapi\testclient.py:1
+  <repo>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 16 passed, 1 warning in 0.86s ========================
+
+RESULT: PASS cases=16 auth_ready_gate=ok request_path_401_no_audit=ok request_path_503_no_audit=ok operator_gate=all_envs
+

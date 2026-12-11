@@ -1,0 +1,129 @@
+=== 活动方案导出接口实测（进程内 uvicorn + 真实 HTTP，无任何认证头） ===
+started_at_utc = 2026-12-11T10:05:40.676899+00:00
+base_url = http://loopback-host:56674/api/ops/event-plans
+server_ready = True
+server_operator_id = ops_2026
+server_operator_resolution = env
+
+--- review_status=effective draft_id=45d69e6c-0b4a-42ea-956d-82c496923711 ---
+GET /api/ops/event-plans/45d69e6c-0b4a-42ea-956d-82c496923711/export.docx  (零自定义头)
+HTTP_STATUS = 200
+Content-Disposition = attachment; filename="event-plan-20260918.docx"; filename*=UTF-8''%E6%B4%BB%E5%8A%A8%E6%96%B9%E6%A1%88_%E4%BC%9A%E5%91%98%E4%BC%81%E4%B8%9A%E4%BA%A7%E4%B8%9A%E5%AF%B9%E6%8E%A5%E6%B2%99%E9%BE%99_20260918.docx
+  文件名(解码后) = 活动方案_会员企业产业对接沙龙_20260918.docx
+  文件名(ASCII) = event-plan-20260918.docx
+Content-Type = application/vnd.openxmlformats-officedocument.wordprocessingml.document
+response_bytes = 39101
+docx_magic_ok = True
+X-Export-Pruned-Fields = 12
+X-Export-Auth-Mode = disabled
+X-Export-Operator-Resolution = env
+
+--- review_status=in_review draft_id=67894cfd-d381-4fe9-966d-3375347fdd56 ---
+GET /api/ops/event-plans/67894cfd-d381-4fe9-966d-3375347fdd56/export.docx  (零自定义头)
+HTTP_STATUS = 409
+Content-Disposition = 
+Content-Type = application/json
+response_body = {"detail":"草稿尚未生效（复核状态：in_review），仅生效草稿可导出"}
+
+--- review_status=draft draft_id=30e9f395-fcb8-45e8-9b90-835b30d70d84 ---
+GET /api/ops/event-plans/30e9f395-fcb8-45e8-9b90-835b30d70d84/export.docx  (零自定义头)
+HTTP_STATUS = 409
+Content-Disposition = 
+Content-Type = application/json
+response_body = {"detail":"草稿尚未生效（复核状态：draft），仅生效草稿可导出"}
+
+--- review_status=rejected draft_id=d8ebcfb8-6ac7-4288-9e61-a1e7a8909c5d ---
+GET /api/ops/event-plans/d8ebcfb8-6ac7-4288-9e61-a1e7a8909c5d/export.docx  (零自定义头)
+HTTP_STATUS = 409
+Content-Disposition = 
+Content-Type = application/json
+response_body = {"detail":"草稿尚未生效（复核状态：rejected），仅生效草稿可导出"}
+
+--- status=effective 但 effective_at 缺失（数据缺失兜底：仍 200，409 只由 status 决定） ---
+GET /api/ops/event-plans/fab91e48-38fe-4b41-95aa-83f04c19ba42/export.docx  (零自定义头)
+HTTP_STATUS = 200
+effective_at_missing_status = 200
+Content-Disposition = attachment; filename="event-plan-20261211.docx"; filename*=UTF-8''%E6%B4%BB%E5%8A%A8%E6%96%B9%E6%A1%88_%E4%BC%9A%E5%91%98%E4%BC%81%E4%B8%9A%E4%BA%A7%E4%B8%9A%E5%AF%B9%E6%8E%A5%E6%B2%99%E9%BE%99_20261211.docx
+  文件名(解码后) = 活动方案_会员企业产业对接沙龙_20261211.docx
+  文件名(ASCII) = event-plan-20261211.docx
+response_bytes = 39116
+docx_magic_ok = True
+effective_at_missing_footer_text = draft_id=fab91e48-38fe-4b41-95aa-83f04c19ba42 生效时间未记录
+effective_at_missing_footer_has_note = True
+effective_at_missing_audit_rows = 1
+effective_at_missing_fallback_date = 20261211
+effective_at_missing_file_name_uses_exported_at = True
+
+--- identity headers are ignored（身份只来自服务端配置） ---
+SIGNATURE_REQUIRED = False
+identity_no_headers = 200 bytes=39101
+  status_never_401 = True
+identity_claimed_operator = 200 bytes=39101
+  status_never_401 = True
+identity_fake_signature = 200 bytes=39101
+  status_never_401 = True
+identity_authorization = 200 bytes=39101
+  status_never_401 = True
+
+--- invalid identity header values -> 400 INVALID_IDENTITY_HEADER（输入校验，不是认证） ---
+header_blank = 400 {"detail":{"code":"INVALID_IDENTITY_HEADER","header":"x-operator-id","reason":"empty value"}}
+header_too_long = 400 {"detail":{"code":"INVALID_IDENTITY_HEADER","header":"x-operator-id","reason":"value too long"}}
+
+--- draft_id validation ---
+draft_id_semicolon = 422 {"detail":[{"type":"uuid_parsing","loc":["path","draft_id"],"msg":"Input should 
+draft_id_sql_quote = 422 {"detail":[{"type":"uuid_parsing","loc":["path","draft_id"],"msg":"Input should 
+draft_id_too_long = 422 {"detail":[{"type":"uuid_parsing","loc":["path","draft_id"],"msg":"Input should 
+draft_id_dotdot = 422 {"detail":[{"type":"uuid_parsing","loc":["path","draft_id"],"msg":"Input should 
+
+--- audit trail check（同一生效草稿连续导出 2 次） ---
+audit_rows_before = 6
+export_1_status = 200 audit_id = 3589d21d-3f76-4d58-ae56-b120572f4351 operator_header = ops_2026 operator_resolution_header = env pruned_fields = 12 bytes = 39101
+export_2_status = 200 audit_id = 3db2d763-0455-49cf-8e25-c58571c9e78d operator_header = ops_2026 operator_resolution_header = env pruned_fields = 12 bytes = 39101
+audit_rows_after = 8
+audit_row = {"operator": "ops_2026", "operator_resolution": "env", "action": "export_docx", "file_name": "活动方案_会员企业产业对接沙龙_20260918.docx", "exported_at": "2026-12-11T10:05:40.692893", "source_channel": "internal_download", "client_scope": "loopback", "auth_mode": "disabled", "remark": "materials_pruned=12"}
+audit_row = {"operator": "ops_2026", "operator_resolution": "env", "action": "export_docx", "file_name": "活动方案_会员企业产业对接沙龙_20260918.docx", "exported_at": "2026-12-11T10:05:41.149047", "source_channel": "internal_download", "client_scope": "loopback", "auth_mode": "disabled", "remark": "materials_pruned=12"}
+audit_row = {"operator": "ops_2026", "operator_resolution": "env", "action": "export_docx", "file_name": "活动方案_会员企业产业对接沙龙_20260918.docx", "exported_at": "2026-12-11T10:05:41.338493", "source_channel": "internal_download", "client_scope": "loopback", "auth_mode": "disabled", "remark": "materials_pruned=12"}
+audit_row = {"operator": "ops_2026", "operator_resolution": "env", "action": "export_docx", "file_name": "活动方案_会员企业产业对接沙龙_20260918.docx", "exported_at": "2026-12-11T10:05:41.502707", "source_channel": "internal_download", "client_scope": "loopback", "auth_mode": "disabled", "remark": "materials_pruned=12"}
+audit_row = {"operator": "ops_2026", "operator_resolution": "env", "action": "export_docx", "file_name": "活动方案_会员企业产业对接沙龙_20260918.docx", "exported_at": "2026-12-11T10:05:41.660222", "source_channel": "internal_download", "client_scope": "loopback", "auth_mode": "disabled", "remark": "materials_pruned=12"}
+audit_row = {"operator": "ops_2026", "operator_resolution": "env", "action": "export_docx", "file_name": "活动方案_会员企业产业对接沙龙_20260918.docx", "exported_at": "2026-12-11T10:05:41.929328", "source_channel": "internal_download", "client_scope": "loopback", "auth_mode": "disabled", "remark": "materials_pruned=12"}
+audit_row = {"operator": "ops_2026", "operator_resolution": "env", "action": "export_docx", "file_name": "活动方案_会员企业产业对接沙龙_20260918.docx", "exported_at": "2026-12-11T10:05:42.186495", "source_channel": "internal_download", "client_scope": "loopback", "auth_mode": "disabled", "remark": "materials_pruned=12"}
+latest_audit_remark = materials_pruned=12
+non_effective_audit_rows = 0
+
+--- missing draft ---
+HTTP_STATUS = 404
+response_body = {"detail":"草稿不存在：00000000-0000-0000-0000-000000000000"}
+
+=== 可选准入（APP_EXPORT_TOKEN）真 HTTP 实测 ===
+auth_mode_enabled = True
+healthz_auth_mode = token
+healthz_contains_token = False
+
+auth_no_authorization = 401 code=EXPORT_TOKEN_INVALID reason=missing_token auth_mode_header=
+auth_wrong_scheme = 401 code=EXPORT_TOKEN_INVALID reason=wrong_scheme auth_mode_header=
+auth_wrong_token = 401 code=EXPORT_TOKEN_INVALID reason=mismatch auth_mode_header=
+auth_correct_token = 200 bytes=39101 auth_mode_header=token operator_header=ops_2026
+auth_dedicated_header = 200 bytes=39101 auth_mode_header=token
+auth_dedicated_header_wrong = 401 reason=mismatch
+auth_log_contains_token = False
+
+audit_auth_modes = ["disabled", "token"]
+
+=== 操作人未配置：全环境启动 fail-fast 与唯一本地逃生开关（真 HTTP） ===
+startup_without_allow_unconfigured = SystemExit(2)
+startup_blocked_without_allow_unconfigured = True
+executable_fallback_path_exists = True
+
+allow_unconfigured = 1
+healthz_operator_id = unconfigured
+healthz_operator_resolution = fallback_default
+unconfigured_export_status = 200
+unconfigured_response_bytes = 39101
+unconfigured_operator_header = unconfigured
+unconfigured_resolution_header = fallback_default
+unconfigured_audit_rows_flagged = 1
+unconfigured_audit_operator = unconfigured
+unconfigured_audit_resolution = fallback_default
+unconfigured_audit_remark = materials_pruned=12 operator_unconfigured=1
+unconfigured_remark_flagged = True
+

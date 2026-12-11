@@ -1,0 +1,7 @@
+AGENDA_HEADERS = 时间/环节/目的/形式/负责角色
+AGENDA_TABLE_TOTAL_ROWS = 6
+AGENDA_TABLE_HEADER_ROWS = 1
+AGENDA_TABLE_DATA_ROWS = 5
+AGENDA_DRAFT_ITEMS = 5
+AGENDA_ROWS_MATCH = True
+RESULT: PASS total_rows=6 header_rows=1 data_rows=5 draft_items=5

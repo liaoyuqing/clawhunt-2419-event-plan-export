@@ -1,0 +1,18 @@
+# 远端仓库复跑（codeload 公开下载，不注入任何 APP_* 环境变量）
+commit = 3f69d526f6a20a7881e3f239691b0f91b7f63bfe
+codeload_http = 200
+remote_pytest_exit = 0
+remote_pytest_last_line = 250 passed, 2 warnings in 47.03s
+remote_demo_exit = 0
+remote_demo_line = AC1 生效草稿导出 status=200 体积≈39.1KB（实际 39100 字节，已归一化）议程行=5 物料行=4
+remote_demo_line = AC2 未生效草稿导出 status=409 审计新增=0
+remote_demo_line = AC3 未知草稿导出 status=404 审计新增=0
+remote_demo_line = AC4 物料清单无价格列=True 白名单挡掉字段=12 个（草稿 4 条物料同时带 unit_price 与 单价，另带 amount/total_amount 变体）
+remote_demo_line = PRUNED_FIELDS=12
+remote_demo_line = AUDIT_REMARK=materials_pruned=12 operator_unconfigured=1
+remote_demo_line = OPERATOR_RESOLUTION=fallback_default
+remote_demo_line = DOCX_SHA256=cb4480296a5c2426444fb94a3f1178a6017ab91e36e58026db7b326ff8c8d9ef 文件名=活动方案_会员企业产业对接沙龙_20260918.docx
+remote_demo_line = SAMPLE_DOCX 议程行=5 物料行=4 价格列=0 价格词=0
+remote_seed_exit = 0
+remote_seed_line = SEEDED draft_id=6f1c2a9e-8b3d-4c1a-9f2e-7a5d3c1b0e44 status=effective agenda=5 materials=4
+remote_seed_line = IN_REVIEW draft_id=6f1c2a9e-8b3d-4c1a-9f2e-7a5d3c1b0e45（用于 409 取证）

@@ -1,0 +1,33 @@
+=== AC3 价格口径：物料清单结构层 + 物料表文本层（正文不涂改） ===
+started_at_utc = 2026-12-11T10:05:37.796139+00:00
+price_tokens = 价格,单价,金额,报价,费用
+placeholder = （内部执行版不含该项）
+
+--- 1) 议程/风险正文：价格词原样保留 ---
+agenda_purpose_preserved = True
+agenda_modality_preserved = True
+risk_text_preserved = True
+free_text_preserved_all = True
+
+--- 2) 物料清单表：结构固定 + 文本层遮蔽 ---
+materials_header = 名称/数量/负责角色
+materials_header_equals_fixed = True
+materials_price_hits = cells=0,header=0
+materials_placeholder_present = True
+materials_cell_tokens_absent = True
+
+--- 3) 拆分/全角/中英混写价格键：列白名单结构挡掉 ---
+split_key_row_values = 签到物料包/1 套/行政
+split_key_row_columns = 3
+split_key_pruned_fields = 5
+split_key_document_columns = 3
+split_key_document_leaks = 0
+
+--- 4) 对照组：不含价格词的文本原样保留 ---
+kept[横幅与指引牌] = True
+kept[签到与自由交流] = True
+kept[提前一天彩排并留备份设备] = True
+control_placeholder_absent = True
+
+NO_PRICE_WORDS_OK = True
+RESULT: PASS scope=materials_table free_text_preserved=1 materials_hits=0

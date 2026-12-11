@@ -1,0 +1,5 @@
+﻿# 说明: 全量裸跑（不设任何 APP_* 环境变量）的最后一行与退出码，逐字记录
+# 证据文件: evidence/pytest-output.log 是 collect_evidence.py 的 -v 逐条输出，供分组计数与分组等式
+# 生成命令: python -m pytest -q
+250 passed, 2 warnings in 55.49s
+# pytest_q_exit = 0

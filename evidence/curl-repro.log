@@ -1,0 +1,30 @@
+=== 三步复现真机取证（临时 SQLite + 真 uvicorn + curl） ===
+$ python scripts/seed_demo_data.py --database-url sqlite:///<tmp>/repro.db
+  SEEDED draft_id=6f1c2a9e-8b3d-4c1a-9f2e-7a5d3c1b0e44 status=effective agenda=5 materials=4
+  IN_REVIEW draft_id=6f1c2a9e-8b3d-4c1a-9f2e-7a5d3c1b0e45（用于 409 取证）
+SEED_EXIT=0
+SERVER_READY=True
+$ curl -sS -D headers.txt -o export.docx http://loopback-host:18000/api/ops/event-plans/6f1c2a9e-8b3d-4c1a-9f2e-7a5d3c1b0e44/export.docx
+HTTP/1.1 200 OK
+x-export-audit-id: c6f7d55b-fb48-476c-a913-1a5f882fb411
+x-export-draft-id: 6f1c2a9e-8b3d-4c1a-9f2e-7a5d3c1b0e44
+x-export-file-name: %E6%B4%BB%E5%8A%A8%E6%96%B9%E6%A1%88_%E4%BC%9A%E5%91%98%E4%BC%81%E4%B8%9A%E4%BA%A7%E4%B8%9A%E5%AF%B9%E6%8E%A5%E6%B2%99%E9%BE%99_20260918.docx
+x-export-operator-id: unconfigured
+x-export-operator-resolution: fallback_default
+x-export-channel: internal_download
+x-export-auth-mode: disabled
+x-export-pruned-fields: 12
+content-disposition: attachment; filename="event-plan-20260918.docx"; filename*=UTF-8''%E6%B4%BB%E5%8A%A8%E6%96%B9%E6%A1%88_%E4%BC%9A%E5%91%98%E4%BC%81%E4%B8%9A%E4%BA%A7%E4%B8%9A%E5%AF%B9%E6%8E%A5%E6%B2%99%E9%BE%99_20260918.docx
+  文件名(ASCII 兜底) = event-plan-20260918.docx
+  文件名(解码后) = 活动方案_会员企业产业对接沙龙_20260918.docx
+content-length: 39100
+content-type: application/vnd.openxmlformats-officedocument.wordprocessingml.document
+BYTES=39100
+DOCX_ZIP_MAGIC=True
+$ curl -sS -o /dev/null -w '%{http_code}' http://loopback-host:18000/api/ops/event-plans/6f1c2a9e-8b3d-4c1a-9f2e-7a5d3c1b0e45/export.docx
+BLOCKED_HTTP_STATUS=409
+BLOCKED_DETAIL_CODE=DRAFT_NOT_EFFECTIVE（409 = 复核状态非 effective；审计不新增）
+BLOCKED_BODY={"detail":"草稿尚未生效（复核状态：in_review），仅生效草稿可导出"}
+AUDIT_ROWS=1
+  audit operator=unconfigured file_name=活动方案_会员企业产业对接沙龙_20260918.docx channel=internal_download
+SERVER_TERMINATED=True

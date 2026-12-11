@@ -1,0 +1,11 @@
+﻿CASE u2028 stem=季度复盘_第二行 decoded=活动方案_季度复盘_第二行_20260918.docx clean=1 ok=1
+CASE u2029 stem=季度复盘_第二行 decoded=活动方案_季度复盘_第二行_20260918.docx clean=1 ok=1
+CASE u0085 stem=季度复盘_第二行 decoded=活动方案_季度复盘_第二行_20260918.docx clean=1 ok=1
+CASE u202e stem=季度复盘_第二行 decoded=活动方案_季度复盘_第二行_20260918.docx clean=1 ok=1
+CASE u200b stem=季度复盘_第二行 decoded=活动方案_季度复盘_第二行_20260918.docx clean=1 ok=1
+CASE ufeff stem=季度复盘_第二行 decoded=活动方案_季度复盘_第二行_20260918.docx clean=1 ok=1
+CASE reserved_con stem=event_plan decoded=活动方案_event_plan_20260918.docx clean=1 ok=1
+CASE dotdot stem=etc_passwd decoded=活动方案_etc_passwd_20260918.docx clean=1 ok=1
+CASE trailing stem=季度复盘 decoded=活动方案_季度复盘_20260918.docx clean=1 ok=1
+CASE pure_separators stem=event_plan decoded=活动方案_event_plan_20260918.docx clean=1 ok=1
+RESULT: PASS cases=10 headers_clean=10 fallback_ok=1

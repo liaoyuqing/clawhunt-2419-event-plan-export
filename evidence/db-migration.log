@@ -1,0 +1,70 @@
+=== Alembic 迁移自检（临时 SQLite 库，真实执行） ===
+started_at_utc = 2026-12-10T20:46:38.373136+00:00
+APP_DATABASE_URL = sqlite:///<临时目录>/migration_check.db
+
+$ alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_event_plan_tables, 创建活动方案草稿表与导出审计表
+INFO  [alembic.runtime.migration] Running upgrade 0001_event_plan_tables -> 0002_operator_table, 创建操作人白名单表 operators
+INFO  [alembic.runtime.migration] Running upgrade 0002_operator_table -> 0003_audit_remark, 审计表补充 remark（拒绝原因）；draft_id 改成可空的结果在 0006 落地。
+INFO  [alembic.runtime.migration] Running upgrade 0003_audit_remark -> 0004_signature_nonce, 签名 nonce 表：重放判定改为「先写后判」，以唯一约束为准。
+INFO  [alembic.runtime.migration] Running upgrade 0004_signature_nonce -> 0005_audit_signature, 审计表记录请求签名并加唯一约束 (draft_id, signature)。
+INFO  [alembic.runtime.migration] Running upgrade 0005_audit_signature -> 0006_operator_secret, operators 每运营独立密钥 + 审计只存签名指纹 + draft_id 收口到可空。
+INFO  [alembic.runtime.migration] Running upgrade 0006_operator_secret -> 0007_draft_code, event_plan_draft.draft_code：人可读业务编号（复现命令直接引用）。
+INFO  [alembic.runtime.migration] Running upgrade 0007_draft_code -> 0008_operator_resolution, event_plan_export_audit.operator_resolution：reference 档身份解析结果。
+INFO  [alembic.runtime.migration] Running upgrade 0008_operator_resolution -> 0009_claimed_operator, event_plan_export_audit.claimed_operator_id：匿名时保留请求头声称的操作人。
+INFO  [alembic.runtime.migration] Running upgrade 0009_claimed_operator -> 0010_client_scope, event_plan_export_audit.client_scope：只记调用来源类别（loopback/remote/unset），不存 IP。
+INFO  [alembic.runtime.migration] Running upgrade 0010_client_scope -> 0011_drop_operator_identity, 删除运营白名单与签名 nonce：身份改由服务端配置决定，库里不再存任何密钥。
+INFO  [alembic.runtime.migration] Running upgrade 0011_drop_operator_identity -> 0012_audit_remark_length, 审计 remark 放宽到 512 字符（预留），导出只写聚合计数 materials_pruned=<n>。
+INFO  [alembic.runtime.migration] Running upgrade 0012_audit_remark_length -> 0013_audit_auth_mode, event_plan_export_audit.auth_mode：只记准入模式（token / disabled），不存令牌。
+EXIT=0
+
+$ sqlite_master DDL（真实建表语句，Uuid 在 SQLite 上落成 CHAR(32)）
+CREATE TABLE alembic_version ( version_num VARCHAR(32) NOT NULL, CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num) )
+CREATE TABLE event_plan_draft ( id CHAR(32) NOT NULL, org_id VARCHAR(64) NOT NULL, site_id VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL, created_by VARCHAR(64) NOT NULL, updated_at DATETIME NOT NULL, deleted_at DATETIME, title VARCHAR(200) NOT NULL, ai_content JSON NOT NULL, current_content JSON NOT NULL, review_status VARCHAR(32) NOT NULL, effective_at DATETIME, reviewed_by VARCHAR(64), review_remark VARCHAR(256), draft_code VARCHAR(64), PRIMARY KEY (id) )
+CREATE TABLE "event_plan_export_audit" ( id CHAR(32) NOT NULL, org_id VARCHAR(64) NOT NULL, site_id VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL, created_by VARCHAR(64) NOT NULL, updated_at DATETIME NOT NULL, deleted_at DATETIME, draft_id CHAR(32), action VARCHAR(32) NOT NULL, operator VARCHAR(64) NOT NULL, file_name VARCHAR(256) NOT NULL, exported_at DATETIME NOT NULL, source_channel VARCHAR(32) NOT NULL, remark VARCHAR(512), operator_resolution VARCHAR(32), client_scope VARCHAR(16), auth_mode VARCHAR(16), PRIMARY KEY (id) )
+
+$ alembic current
+0013_audit_auth_mode (head)
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+EXIT=0
+
+$ alembic check
+No new upgrade operations detected.
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
+EXIT=0
+
+$ alembic downgrade base
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0013_audit_auth_mode -> 0012_audit_remark_length, event_plan_export_audit.auth_mode：只记准入模式（token / disabled），不存令牌。
+INFO  [alembic.runtime.migration] Running downgrade 0012_audit_remark_length -> 0011_drop_operator_identity, 审计 remark 放宽到 512 字符（预留），导出只写聚合计数 materials_pruned=<n>。
+INFO  [alembic.runtime.migration] Running downgrade 0011_drop_operator_identity -> 0010_client_scope, 删除运营白名单与签名 nonce：身份改由服务端配置决定，库里不再存任何密钥。
+INFO  [alembic.runtime.migration] Running downgrade 0010_client_scope -> 0009_claimed_operator, event_plan_export_audit.client_scope：只记调用来源类别（loopback/remote/unset），不存 IP。
+INFO  [alembic.runtime.migration] Running downgrade 0009_claimed_operator -> 0008_operator_resolution, event_plan_export_audit.claimed_operator_id：匿名时保留请求头声称的操作人。
+INFO  [alembic.runtime.migration] Running downgrade 0008_operator_resolution -> 0007_draft_code, event_plan_export_audit.operator_resolution：reference 档身份解析结果。
+INFO  [alembic.runtime.migration] Running downgrade 0007_draft_code -> 0006_operator_secret, event_plan_draft.draft_code：人可读业务编号（复现命令直接引用）。
+INFO  [alembic.runtime.migration] Running downgrade 0006_operator_secret -> 0005_audit_signature, operators 每运营独立密钥 + 审计只存签名指纹 + draft_id 收口到可空。
+INFO  [alembic.runtime.migration] Running downgrade 0005_audit_signature -> 0004_signature_nonce, 审计表记录请求签名并加唯一约束 (draft_id, signature)。
+INFO  [alembic.runtime.migration] Running downgrade 0004_signature_nonce -> 0003_audit_remark, 签名 nonce 表：重放判定改为「先写后判」，以唯一约束为准。
+INFO  [alembic.runtime.migration] Running downgrade 0003_audit_remark -> 0002_operator_table, 审计表补充 remark（拒绝原因）；draft_id 改成可空的结果在 0006 落地。
+INFO  [alembic.runtime.migration] Running downgrade 0002_operator_table -> 0001_event_plan_tables, 创建操作人白名单表 operators
+INFO  [alembic.runtime.migration] Running downgrade 0001_event_plan_tables -> , 创建活动方案草稿表与导出审计表
+EXIT=0
+
+$ alembic current
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+EXIT=0
+
+ALL_EXIT_CODES = 0,0,0,0,0
+MIGRATION_OK = True

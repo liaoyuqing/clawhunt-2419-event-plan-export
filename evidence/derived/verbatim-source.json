@@ -1,0 +1,44 @@
+{
+  "config.read_export_operator_id": {
+    "file": "event_plan_export/config.py",
+    "first_line": 40,
+    "last_line": 52,
+    "text": "def read_export_operator_id() -> str:\n    \"\"\"读取服务端操作人；未设置时返回 unconfigured（能否启动由启动闸门决定），非法取值启动即失败。\n\n    这里没有任何密钥：身份是部署方在服务端选定的一个 ID，不需要调用方证明。\n    \"\"\"\n    raw = (os.environ.get(EXPORT_OPERATOR_ID_ENV) or \"\").strip()\n    if not raw:\n        return DEFAULT_EXPORT_OPERATOR_ID\n    if not _OPERATOR_ID_RE.fullmatch(raw):\n        raise SystemExit(\n            \"APP_EXPORT_OPERATOR_ID 取值非法：\" + raw + \"（只允许字母数字与 _.-，长度 1-64）\"\n        )\n    return raw"
+  },
+  "config.resolve_export_auth": {
+    "file": "event_plan_export/config.py",
+    "first_line": 173,
+    "last_line": 194,
+    "text": "def resolve_export_auth() -> tuple[str, str]:\n    \"\"\"解析导出准入配置，返回 (令牌, auth_mode)；令牌只留在进程内存里。\n\n    auth_mode 只有两种取值：\n      - token    —— 配置了 APP_EXPORT_TOKEN：导出必须出示匹配的令牌（X-Export-Token 或 Bearer）；\n      - disabled —— 非生产且未配置：放行，响应头 X-Export-Auth-Mode 明示为 disabled。\n\n    生产环境（APP_ENV=production）未配置令牌直接 SystemExit(2)：生产不允许「谁拿到\n    draft_id 谁就能导出并写审计」的裸接口；缺失项明文打印到 stderr，便于部署自检定位。\n    \"\"\"\n    token = read_export_token()\n    if token:\n        return token, AUTH_MODE_TOKEN\n    if is_production():\n        print(\n            \"启动失败：生产环境（APP_ENV=production）必须显式设置 \"\n            + EXPORT_TOKEN_ENV\n            + \"，否则任何拿到 draft_id 的调用方都能触发导出并写审计\",\n            file=sys.stderr,\n        )\n        raise SystemExit(2)\n    return \"\", AUTH_MODE_DISABLED"
+  },
+  "security.client_scope_of": {
+    "file": "event_plan_export/security.py",
+    "first_line": 180,
+    "last_line": 196,
+    "text": "def client_scope_of(request_or_none: object | None) -> str:\n    \"\"\"把 HTTP 请求（或 None）归为 unset / loopback / remote，任何输入都不抛异常。\n\n    服务可能被程序化调用（单测、后台任务、非 HTTP 上下文）：此时没有 request，\n    或 request 上没有 client。来源类别只是审计留痕，不能因为取不到客户端信息\n    就让导出失败，也绝不能把「取不到」误记成 loopback。\n    \"\"\"\n    if request_or_none is None:\n        return \"unset\"\n    try:\n        client = getattr(request_or_none, \"client\", None)\n        host = getattr(client, \"host\", None)\n        if not host:\n            return \"unset\"\n        return \"loopback\" if is_loopback_host(host) else \"remote\"\n    except Exception:  # noqa: BLE001 - 分类失败一律按 unset 兜底，绝不冒泡\n        return \"unset\""
+  },
+  "security.bearer_and_verify_token": {
+    "file": "event_plan_export/security.py",
+    "first_line": 116,
+    "last_line": 175,
+    "text": "def bearer_token_of(headers: Mapping[str, str]) -> str:\n    \"\"\"从 Authorization 头取 Bearer 令牌；没有该头或方案不是 Bearer 时返回空串。\n\n    取值只做形态拆解，不做任何长度/字符校验：判定统一交给 verify_export_token。\n    \"\"\"\n    raw = _header_value(headers, AUTHORIZATION_HEADER)\n    if not raw:\n        return \"\"\n    scheme, _, value = raw.strip().partition(\" \")\n    if scheme.lower() != BEARER_SCHEME:\n        return \"\"\n    return value.strip()\n\n\ndef admission_token_of(headers: Mapping[str, str]) -> str:\n    \"\"\"取请求出示的准入令牌：X-Export-Token 优先，没有则回落 Authorization: Bearer。\n\n    两条通道都支持是为了让部署方按自己的网关选：能注入自定义头时用 X-Export-Token，\n    只能透传 Authorization 的网关用 Bearer。两者指向同一个令牌、同一套常量时间比较，\n    因此「出示了哪个头」不进入身份判定，也不改变审计 auth_mode 的两个取值。\n    \"\"\"\n    dedicated = _header_value(headers, EXPORT_TOKEN_HEADER)\n    if dedicated is not None and dedicated.strip():\n        return dedicated.strip()\n    return bearer_token_of(headers)\n\n\ndef _scheme_rejected(headers: Mapping[str, str]) -> bool:\n    \"\"\"Authorization 有值但不是 Bearer 方案（用于区分 missing_token 与 wrong_scheme）。\"\"\"\n    raw = _header_value(headers, AUTHORIZATION_HEADER)\n    if not raw or not raw.strip():\n        return False\n    scheme, _, value = raw.strip().partition(\" \")\n    if not value.strip():\n        return False\n    return scheme.lower() != BEARER_SCHEME\n\n\ndef verify_export_token(headers: Mapping[str, str], expected_token: str) -> str:\n    \"\"\"校验导出准入，返回审计用的 auth_mode（token / disabled）。\n\n    expected_token 为空表示部署方未启用准入（仅非生产允许）：直接放行并返回 disabled。\n    启用时：没出示令牌 -> ExportTokenInvalid(\"missing_token\")；Authorization 方案不对\n    -> \"wrong_scheme\"；取值不匹配 -> \"mismatch\"。比较走 hmac.compare_digest 常量时间，\n    避免按字符提前返回泄漏令牌前缀信息。\n    \"\"\"\n    if not expected_token:\n        return \"disabled\"\n    presented = admission_token_of(headers)\n    if not presented:\n        raise ExportTokenInvalid(\n            \"wrong_scheme\" if _scheme_rejected(headers) else \"missing_token\"\n        )\n    if not hmac.compare_digest(\n        presented.encode(\"utf-8\"), expected_token.encode(\"utf-8\")\n    ):\n        raise ExportTokenInvalid(\"mismatch\")\n    return \"token\"\n\n"
+  },
+  "export_docx.whitelist_and_material_rows": {
+    "file": "event_plan_export/services/export_docx.py",
+    "first_line": 530,
+    "last_line": 558,
+    "text": "def _whitelist_row(item: Any, columns: Sequence[str]) -> tuple[list[str], int]:\n    \"\"\"按固定列元组取一行，并把列白名单外的键在进入渲染前丢掉。\n\n    返回 (列值, 被丢弃的键个数)。丢弃只回计数：键名不返回、不进文档、不进响应头、\n    不进审计 remark；审计里因此只有 materials_pruned=<n> 这样的聚合数字。\n    \"\"\"\n    data = _norm_keys(item)\n    pruned = 0\n    if isinstance(data, Mapping):\n        for key, value in data.items():\n            if key in columns:\n                continue\n            if _flatten_scalar(value) not in (\"\", \"0\", \"[]\"):\n                pruned += 1\n    return [_get(item, column) for column in columns], pruned\n\n\ndef material_rows(materials: Sequence[Any]) -> tuple[list[list[Any]], int]:\n    \"\"\"物料清单：只按 MATERIAL_COLUMNS 固定列元组取值，白名单外的键进入渲染前即丢弃。\n\n    返回 (行列表, 丢弃计数)。docx 写表只消费这里产出的行，结构上不可能出现白名单外的列。\n    \"\"\"\n    rows: list[list[Any]] = []\n    pruned = 0\n    for item in materials:\n        row, dropped = _whitelist_row(item, MATERIAL_COLUMNS)\n        rows.append(row)\n        pruned += dropped\n    return rows, pruned"
+  },
+  "export_docx.content_disposition": {
+    "file": "event_plan_export/services/export_docx.py",
+    "first_line": 483,
+    "last_line": 503,
+    "text": "def content_disposition(ascii_name: str, file_name: str) -> str:\n    \"\"\"Content-Disposition：filename 只放 ASCII 兜底名，中文规范名走 RFC 5987 的 filename*。\n\n    HTTP 头值按 RFC 7230 是 ASCII（历史约定 ISO-8859-1），直接把中文写进 filename 参数\n    会在不少客户端/代理上被截断或乱码，因此：\n      - filename=\"event-plan-yyyyMMdd.docx\" —— 纯 ASCII，老客户端也能落地一个可用的 .docx；\n      - filename*=UTF-8''<百分号编码> —— 题面要求的中文规范名\n        （活动方案_{标题}_{yyyyMMdd}.docx），现代浏览器/curl 解码后优先取它。\n    规范名在编码前再按同一字符白名单清洗一遍；拼头前断言整串无控制/格式字符。\n    \"\"\"\n    fallback = re.sub(r\"[^0-9A-Za-z._-]\", \"_\", ascii_name or \"\").strip(\"._-\") or \"event-plan.docx\"\n    canonical = \"\".join(\n        char if _filename_char_allowed(char) else \"_\" for char in str(file_name or \"\")\n    ).strip(\"._- \")\n    if not canonical:\n        canonical = \"event-plan.docx\"\n    header = (\n        f\"attachment; filename=\\\"{fallback}\\\"; filename*=UTF-8''{quote(canonical, safe='')}\"\n    )\n    _assert_header_safe(header)\n    return header"
+  },
+  "export_service.export_status_gate": {
+    "file": "event_plan_export/services/export_service.py",
+    "first_line": 87,
+    "last_line": 118,
+    "text": "    def export(\n        self,\n        draft_id: uuid.UUID,\n        operator: str,\n        operator_resolution: str = \"env\",\n        client_scope: str = \"unset\",\n        auth_mode: str = AUTH_MODE_DISABLED,\n    ) -> ExportResult:\n        \"\"\"执行一次导出；draft_id 是路由层校验过的 UUID 主键。\n\n        auth_mode 由路由层在准入校验通过后传入（token / disabled），用例层只落库不判定：\n        令牌值与校验过程都不进这一层，因此用例层日志与审计里永远不可能出现令牌。\n        \"\"\"\n        # 显式断言：用例层只接收已分类好的来源类别字符串，不在导出过程中再碰 request\n        if client_scope not in CLIENT_SCOPES:\n            raise ValueError(\n                f\"client_scope must be one of {CLIENT_SCOPES}, got {client_scope!r}\"\n            )\n        if auth_mode not in AUTH_MODES:\n            raise ValueError(\n                f\"auth_mode must be one of {AUTH_MODES}, got {auth_mode!r}\"\n            )\n        with self._session_factory() as session:\n            draft = _resolve_draft(session, draft_id)\n            if draft is None or draft.deleted_at is not None:\n                raise DraftNotFoundError(str(draft_id))\n            draft_uuid = draft.id\n\n            state = self._review_client.get_review_state(draft_uuid)\n            status = state.status if state is not None else draft.review_status\n            if status != REVIEW_STATUS_EFFECTIVE:\n                raise DraftNotEffectiveError(status)"
+  }
+}

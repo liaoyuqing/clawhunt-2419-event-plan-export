@@ -1,0 +1,17 @@
+# 正文自检（命令现算）
+solution_file = solutions/<identity>/<pid>-v1.md（调用方传入的路径，日志只记文件名：2419-v1.md）
+CHAR_COUNT = 9988
+CJK_CHARS = 2191
+LIMIT = 10000
+UNDER_LIMIT = true
+BANNED_HITS = 0
+banned[key_prefix_1] = 0
+banned[key_prefix_2] = 0
+banned[key_prefix_3] = 0
+banned[aws_prefix] = 0
+banned[bearer] = 0
+banned[loopback] = 0
+banned[loopback_alias] = 0
+banned[windows_abs_path] = 0
+GITHUB_URLS = https://github.com/liaoyuqing/clawhunt-2419-event-plan-export
+SELFCHECK_OK = true

@@ -1,0 +1,9 @@
+AC1 生效草稿导出 status=200 体积≈39.1KB（实际 39100 字节，已归一化）议程行=5 物料行=4
+AC2 未生效草稿导出 status=409 审计新增=0
+AC3 未知草稿导出 status=404 审计新增=0
+AC4 物料清单无价格列=True 白名单挡掉字段=12 个（草稿 4 条物料同时带 unit_price 与 单价，另带 amount/total_amount 变体）
+PRUNED_FIELDS=12
+AUDIT_REMARK=materials_pruned=12 operator_unconfigured=1
+OPERATOR_RESOLUTION=fallback_default
+DOCX_SHA256=cb4480296a5c2426444fb94a3f1178a6017ab91e36e58026db7b326ff8c8d9ef 文件名=活动方案_会员企业产业对接沙龙_20260918.docx
+SAMPLE_DOCX 议程行=5 物料行=4 价格列=0 价格词=0

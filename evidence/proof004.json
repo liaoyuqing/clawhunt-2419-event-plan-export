@@ -1,0 +1,65 @@
+{
+  "generated_at_utc": "2026-12-11T10:06:49.031774+00:00",
+  "offline_example": true,
+  "third_party_dependencies": "requirements.txt（fastapi / python-docx 等）；不需要网络、不需要 uvicorn、不需要数据库服务",
+  "network_required": false,
+  "listens_on_port": false,
+  "env_requires_secret": false,
+  "env_vars_passed": "APP_* 全部剔除，只剩系统变量；preflight 一条额外显式置 APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED=1（本地逃生开关，服务化部署禁止）",
+  "python": "3.11.16",
+  "offline_commands": [
+    "# 进程内 TestClient + 内存 SQLite（需 requirements.txt，不联网、不开端口、不需要 uvicorn）",
+    "python -m event_plan_export.demo",
+    "# 发布前部署自检：任何 APP_ENV 缺 APP_EXPORT_OPERATOR_ID 或取值非法 -> 非 0 退出",
+    "# （下面这条显式打开本地逃生开关 APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED=1，仅用于零密钥取证）",
+    "python -m tools.preflight_deploy"
+  ],
+  "demo_transcript": [
+    {
+      "name": "fastapi_demo",
+      "command": "python -m event_plan_export.demo",
+      "exit_code": 0,
+      "stdout": "AC1 生效草稿导出 status=200 体积≈39.1KB（实际 39100 字节，已归一化）议程行=5 物料行=4\nAC2 未生效草稿导出 status=409 审计新增=0\nAC3 未知草稿导出 status=404 审计新增=0\nAC4 物料清单无价格列=True 白名单挡掉字段=12 个（草稿 4 条物料同时带 unit_price 与 单价，另带 amount/total_amount 变体）\nPRUNED_FIELDS=12\nAUDIT_REMARK=materials_pruned=12 operator_unconfigured=1\nOPERATOR_RESOLUTION=fallback_default\nDOCX_SHA256=cb4480296a5c2426444fb94a3f1178a6017ab91e36e58026db7b326ff8c8d9ef 文件名=活动方案_会员企业产业对接沙龙_20260918.docx\nSAMPLE_DOCX 议程行=5 物料行=4 价格列=0 价格词=0",
+      "stdout_lines": [
+        "AC1 生效草稿导出 status=200 体积≈39.1KB（实际 39100 字节，已归一化）议程行=5 物料行=4",
+        "AC2 未生效草稿导出 status=409 审计新增=0",
+        "AC3 未知草稿导出 status=404 审计新增=0",
+        "AC4 物料清单无价格列=True 白名单挡掉字段=12 个（草稿 4 条物料同时带 unit_price 与 单价，另带 amount/total_amount 变体）",
+        "PRUNED_FIELDS=12",
+        "AUDIT_REMARK=materials_pruned=12 operator_unconfigured=1",
+        "OPERATOR_RESOLUTION=fallback_default",
+        "DOCX_SHA256=cb4480296a5c2426444fb94a3f1178a6017ab91e36e58026db7b326ff8c8d9ef 文件名=活动方案_会员企业产业对接沙龙_20260918.docx",
+        "SAMPLE_DOCX 议程行=5 物料行=4 价格列=0 价格词=0"
+      ],
+      "stderr_tail": "<repo>\\.venv\\Lib\\site-packages\\fastapi\\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n  from starlette.testclient import TestClient as TestClient  # noqa"
+    },
+    {
+      "name": "preflight_no_secret",
+      "command": "python -m tools.preflight_deploy",
+      "exit_code": 0,
+      "stdout": "operator_id = unconfigured\noperator_resolution = fallback_default\noperator_id_source = fallback_default\nwarning = 本地逃生开关放行 unconfigured；服务化部署禁止设置 APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED，必须显式设置 APP_EXPORT_OPERATOR_ID\nauth_mode = disabled\nexport_token_configured = False（非生产放行，响应头会写 auth_mode=disabled）\nwarning = 准入未启用；生产部署必须显式设置 APP_EXPORT_TOKEN\nsecrets_printed = False（本脚本不打印任何令牌值）\nPREFLIGHT_OK = True",
+      "stdout_lines": [
+        "operator_id = unconfigured",
+        "operator_resolution = fallback_default",
+        "operator_id_source = fallback_default",
+        "warning = 本地逃生开关放行 unconfigured；服务化部署禁止设置 APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED，必须显式设置 APP_EXPORT_OPERATOR_ID",
+        "auth_mode = disabled",
+        "export_token_configured = False（非生产放行，响应头会写 auth_mode=disabled）",
+        "warning = 准入未启用；生产部署必须显式设置 APP_EXPORT_TOKEN",
+        "secrets_printed = False（本脚本不打印任何令牌值）",
+        "PREFLIGHT_OK = True"
+      ],
+      "stderr_tail": ""
+    }
+  ],
+  "exit_codes": [
+    {
+      "name": "fastapi_demo",
+      "exit_code": 0
+    },
+    {
+      "name": "preflight_no_secret",
+      "exit_code": 0
+    }
+  ]
+}

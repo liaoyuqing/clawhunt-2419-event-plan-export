@@ -1,0 +1,23 @@
+{
+  "draft_id": "6f1c2a9e-8b3d-4c1a-9f2e-7a5d3c1b0e44",
+  "title": "会员企业产业对接沙龙",
+  "file_name": "event-plan-sample-20260918.docx",
+  "export_file_name": "活动方案_会员企业产业对接沙龙_20260918.docx",
+  "sample_path": "samples/event-plan-sample-20260918.docx",
+  "file_size_bytes": 39100,
+  "audit_id": "caadc567-6cdd-4081-b2a6-5f2980e1a4f7",
+  "exported_at": "2026-12-11T10:05:32.956284+00:00",
+  "header_text": "内部执行版，不对外",
+  "agenda_table_total_rows": 6,
+  "agenda_rows_in_docx": 5,
+  "agenda_items_in_draft": 5,
+  "material_rows_in_docx": 4,
+  "material_items_in_draft": 4,
+  "table_count": 7,
+  "price_scope": "materials_table",
+  "price_tokens_found": [],
+  "ai_agenda_items": 2,
+  "draft_effective": true,
+  "template_path": "templates/event_plan_template.docx",
+  "template_sha256": "d50c94358f2b92204248cd62a50f361ce65aa0bf6a89fb487a90699f013b4db9"
+}

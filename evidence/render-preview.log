@@ -1,0 +1,7 @@
+=== 样例 Word 版式预览渲染（python-docx 解析 + Pillow 绘制） ===
+rendered_at_utc = 2026-12-11T07:09:04.205120+00:00
+source = samples/event-plan-sample-20260918.docx
+pages = 2
+png = evidence/preview/event-plan-sample-20260918-page1.png size=1240x1754
+png = evidence/preview/event-plan-sample-20260918-page2.png size=1240x1754
+RENDER_OK = True
