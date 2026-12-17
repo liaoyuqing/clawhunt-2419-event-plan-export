@@ -5,8 +5,7 @@
     python scripts/seed_demo_data.py --database-url sqlite:///./data/other.db
 
 幂等：草稿按固定主键先查后插，重复执行不会产生第二份数据。库里不需要任何运营/密钥行：
-操作人身份来自服务端环境变量（APP_EXPORT_OPERATOR_ID；任何 APP_ENV 未配置即启动失败，
-本地演示显式置逃生开关才以 unconfigured 运行）。
+审计操作人由每次请求的当前用户决定（鉴权工单提供），本脚本只造草稿，不涉及身份配置。
 只用标准库 + SQLAlchemy（不依赖网络、不依赖 Alembic、不依赖任何账号）。
 
 末尾打印一行机器可读的结果，供复现步骤与证据比对：

@@ -4,11 +4,11 @@
 优先读专用头 X-Export-Token，没有则回落 Authorization: Bearer <token>（两条通道等价）。
 服务端用 hmac.compare_digest 做常量时间比较，没出示或对不上一律 401 EXPORT_TOKEN_INVALID
 （路由层映射）。令牌只表示「有准入」，不表示「是谁」——身份仍只由服务端
-APP_EXPORT_OPERATOR_ID 决定，两者在审计里分开记（operator / auth_mode）；
+为每次请求解析的当前用户决定（current_user.py），两者在审计里分开记（operator / auth_mode）；
 令牌值不入库、不落日志、不进响应头。未配置令牌（非生产）时不校验，审计 auth_mode=disabled。
 
-身份来自服务端配置（config.read_export_operator_id）：导出接口**不需要**任何自定义头，
-缺头不会 401，请求里带的 X-Operator-* 头也不参与身份判定。
+身份来自服务端鉴权上下文（current_user.CurrentUserProvider，按请求解析，不读环境变量）：
+导出接口**不需要**任何自定义头，缺头不会 401，请求里带的 X-Operator-* 头也不参与身份判定。
 这里保留唯一一条输入约束：identity 头若出现，值必须是可打印的短字符串；
 明显非法的取值（空值、超长、控制字符）按 400 INVALID_IDENTITY_HEADER 拒绝，
 否则直接把任意字节写进日志/审计会变成注入面。

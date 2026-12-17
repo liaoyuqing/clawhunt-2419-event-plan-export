@@ -3,8 +3,9 @@
 统一技术约定：业务表统一含 id(UUID)、org_id、site_id、created_at、created_by、
 updated_at、deleted_at（软删除）；金额一律以「分」存整数；本单不涉及金额字段。
 
-身份口径：操作人身份来自服务端配置（APP_EXPORT_OPERATOR_ID），库里**不存任何密钥**，
-也没有运营白名单表——请求头不参与身份判定，因此不存在「用库里的密钥验签」这条路径。
+身份口径：审计 operator 是每次导出请求的当前用户（鉴权工单提供，见 current_user.py），
+库里**不存任何密钥**，也没有运营白名单表——请求头不参与身份判定，
+因此不存在「用库里的密钥验签」这条路径。
 准入口径：可选的 APP_EXPORT_TOKEN 只存在进程环境里（可选准入），审计只留 auth_mode
 （token / disabled）这个模式名，不落令牌值、不落长度与指纹。
 """
@@ -75,7 +76,7 @@ class EventPlanExportAudit(BusinessRecordMixin, Base):
     """导出审计：每次成功导出一条记录（只追加，不更新、不删除）。
 
     审计表不设唯一约束：同一运营对同一草稿重复导出必须每次都留一条。
-    operator 列写服务端配置的操作人；不存任何调用凭据（本单没有调用凭据）。
+    operator 列写本次请求的当前用户 user_id；不存任何调用凭据（本单没有调用凭据）。
     """
 
     __tablename__ = "event_plan_export_audit"
@@ -93,7 +94,7 @@ class EventPlanExportAudit(BusinessRecordMixin, Base):
     #: 备注：被白名单挡下的价格类字段名（逗号拼接，空则 NULL），供验收核对 AC3
     #: 上限 512：中英文键各 4 条物料时约 187 字符，必须完整保留、不能截断成半个键名
     remark: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    #: 身份来源：env（显式配置）/ fallback_default（仅本地逃生开关放行 unconfigured）
+    #: 身份来源：current_user（每次请求向鉴权工单接口解析的当前用户）；历史行可能为 env
     operator_resolution: Mapped[str | None] = mapped_column(String(32), nullable=True)
     #: 调用来源类别：loopback / remote / unset；只记类别，不记地址（不存 IP）
     client_scope: Mapped[str | None] = mapped_column(String(16), nullable=True)

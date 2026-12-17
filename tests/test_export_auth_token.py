@@ -5,8 +5,9 @@
     EXPORT_TOKEN_INVALID，且**不写审计行**（准入先于任何读写）；
   - 非生产未配置 -> 放行，响应头 X-Export-Auth-Mode: disabled；
   - 生产（APP_ENV=production）未配置 -> 启动即 SystemExit(2)，stderr 点名缺失项；
-  - 令牌只表示「有准入」，不表示「是谁」：审计 operator 仍只取服务端配置，
-    令牌本身不入库、不落日志、不进响应头，只留 auth_mode（token / disabled）。
+  - 令牌只表示「有准入」，不表示「是谁」：审计 operator 取每次请求的当前用户（测试里是
+    显式注入的 StubCurrentUserProvider），令牌本身不入库、不落日志、不进响应头，
+    只留 auth_mode（token / disabled）。
 """
 from __future__ import annotations
 
@@ -49,6 +50,7 @@ def _clean_env(monkeypatch):
     monkeypatch.delenv(EXPORT_TOKEN_ENV, raising=False)
     monkeypatch.delenv(DEPLOY_ENV_ENV, raising=False)
     monkeypatch.delenv("APP_EXPORT_OPERATOR_ID", raising=False)
+    monkeypatch.delenv("APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED", raising=False)
     monkeypatch.setenv("APP_DATABASE_URL", "sqlite+pysqlite:///:memory:")
 
 
@@ -132,9 +134,9 @@ def test_valid_token_returns_200_and_marks_token_mode(token_client, session_fact
     rows = audit_rows()
     assert len(rows) == 1
     assert rows[0].auth_mode == AUTH_MODE_TOKEN
-    # 准入不改变身份：operator 仍只来自服务端配置
+    # 准入不改变身份：operator 仍只来自本次请求的当前用户（测试注入的桩用户）
     assert rows[0].operator == DEMO_OPERATOR
-    assert rows[0].operator_resolution == "env"
+    assert rows[0].operator_resolution == "current_user"
 
 
 def test_token_does_not_change_identity(token_client, session_factory, audit_rows):

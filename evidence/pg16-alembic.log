@@ -1,0 +1,79 @@
+ALEMBIC_SCHEMA = alembic_2419_roundtrip4
+
+===== alembic upgrade head (第一次，全量 13 个迁移到 head) =====
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_event_plan_tables, 创建活动方案草稿表与导出审计表
+INFO  [alembic.runtime.migration] Running upgrade 0001_event_plan_tables -> 0002_operator_table, 创建操作人白名单表 operators
+INFO  [alembic.runtime.migration] Running upgrade 0002_operator_table -> 0003_audit_remark, 审计表补充 remark（拒绝原因）；draft_id 改成可空的结果在 0006 落地。
+INFO  [alembic.runtime.migration] Running upgrade 0003_audit_remark -> 0004_signature_nonce, 签名 nonce 表：重放判定改为「先写后判」，以唯一约束为准。
+INFO  [alembic.runtime.migration] Running upgrade 0004_signature_nonce -> 0005_audit_signature, 审计表记录请求签名并加唯一约束 (draft_id, signature)。
+INFO  [alembic.runtime.migration] Running upgrade 0005_audit_signature -> 0006_operator_secret, operators 每运营独立密钥 + 审计只存签名指纹 + draft_id 收口到可空。
+INFO  [alembic.runtime.migration] Running upgrade 0006_operator_secret -> 0007_draft_code, event_plan_draft.draft_code：人可读业务编号（复现命令直接引用）。
+INFO  [alembic.runtime.migration] Running upgrade 0007_draft_code -> 0008_operator_resolution, event_plan_export_audit.operator_resolution：reference 档身份解析结果。
+INFO  [alembic.runtime.migration] Running upgrade 0008_operator_resolution -> 0009_claimed_operator, event_plan_export_audit.claimed_operator_id：匿名时保留请求头声称的操作人。
+INFO  [alembic.runtime.migration] Running upgrade 0009_claimed_operator -> 0010_client_scope, event_plan_export_audit.client_scope：只记调用来源类别（loopback/remote/unset），不存 IP。
+INFO  [alembic.runtime.migration] Running upgrade 0010_client_scope -> 0011_drop_operator_identity, 删除运营白名单与签名 nonce：身份改由服务端配置决定，库里不再存任何密钥。
+INFO  [alembic.runtime.migration] Running upgrade 0011_drop_operator_identity -> 0012_audit_remark_length, 审计 remark 放宽到 512 字符（预留），导出只写聚合计数 materials_pruned=<n>。
+INFO  [alembic.runtime.migration] Running upgrade 0012_audit_remark_length -> 0013_audit_auth_mode, event_plan_export_audit.auth_mode：只记准入模式（token / disabled），不存令牌。
+EXIT = 0
+
+===== alembic current =====
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+0013_audit_auth_mode (head)
+EXIT = 0
+
+===== alembic downgrade base (往返降级) =====
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0013_audit_auth_mode -> 0012_audit_remark_length, event_plan_export_audit.auth_mode：只记准入模式（token / disabled），不存令牌。
+INFO  [alembic.runtime.migration] Running downgrade 0012_audit_remark_length -> 0011_drop_operator_identity, 审计 remark 放宽到 512 字符（预留），导出只写聚合计数 materials_pruned=<n>。
+INFO  [alembic.runtime.migration] Running downgrade 0011_drop_operator_identity -> 0010_client_scope, 删除运营白名单与签名 nonce：身份改由服务端配置决定，库里不再存任何密钥。
+INFO  [alembic.runtime.migration] Running downgrade 0010_client_scope -> 0009_claimed_operator, event_plan_export_audit.client_scope：只记调用来源类别（loopback/remote/unset），不存 IP。
+INFO  [alembic.runtime.migration] Running downgrade 0009_claimed_operator -> 0008_operator_resolution, event_plan_export_audit.claimed_operator_id：匿名时保留请求头声称的操作人。
+INFO  [alembic.runtime.migration] Running downgrade 0008_operator_resolution -> 0007_draft_code, event_plan_export_audit.operator_resolution：reference 档身份解析结果。
+INFO  [alembic.runtime.migration] Running downgrade 0007_draft_code -> 0006_operator_secret, event_plan_draft.draft_code：人可读业务编号（复现命令直接引用）。
+INFO  [alembic.runtime.migration] Running downgrade 0006_operator_secret -> 0005_audit_signature, operators 每运营独立密钥 + 审计只存签名指纹 + draft_id 收口到可空。
+INFO  [alembic.runtime.migration] Running downgrade 0005_audit_signature -> 0004_signature_nonce, 审计表记录请求签名并加唯一约束 (draft_id, signature)。
+INFO  [alembic.runtime.migration] Running downgrade 0004_signature_nonce -> 0003_audit_remark, 签名 nonce 表：重放判定改为「先写后判」，以唯一约束为准。
+INFO  [alembic.runtime.migration] Running downgrade 0003_audit_remark -> 0002_operator_table, 审计表补充 remark（拒绝原因）；draft_id 改成可空的结果在 0006 落地。
+INFO  [alembic.runtime.migration] Running downgrade 0002_operator_table -> 0001_event_plan_tables, 创建操作人白名单表 operators
+INFO  [alembic.runtime.migration] Running downgrade 0001_event_plan_tables -> , 创建活动方案草稿表与导出审计表
+EXIT = 0
+
+===== alembic current (降级后) =====
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+EXIT = 0
+
+===== alembic upgrade head (再次升级) =====
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_event_plan_tables, 创建活动方案草稿表与导出审计表
+INFO  [alembic.runtime.migration] Running upgrade 0001_event_plan_tables -> 0002_operator_table, 创建操作人白名单表 operators
+INFO  [alembic.runtime.migration] Running upgrade 0002_operator_table -> 0003_audit_remark, 审计表补充 remark（拒绝原因）；draft_id 改成可空的结果在 0006 落地。
+INFO  [alembic.runtime.migration] Running upgrade 0003_audit_remark -> 0004_signature_nonce, 签名 nonce 表：重放判定改为「先写后判」，以唯一约束为准。
+INFO  [alembic.runtime.migration] Running upgrade 0004_signature_nonce -> 0005_audit_signature, 审计表记录请求签名并加唯一约束 (draft_id, signature)。
+INFO  [alembic.runtime.migration] Running upgrade 0005_audit_signature -> 0006_operator_secret, operators 每运营独立密钥 + 审计只存签名指纹 + draft_id 收口到可空。
+INFO  [alembic.runtime.migration] Running upgrade 0006_operator_secret -> 0007_draft_code, event_plan_draft.draft_code：人可读业务编号（复现命令直接引用）。
+INFO  [alembic.runtime.migration] Running upgrade 0007_draft_code -> 0008_operator_resolution, event_plan_export_audit.operator_resolution：reference 档身份解析结果。
+INFO  [alembic.runtime.migration] Running upgrade 0008_operator_resolution -> 0009_claimed_operator, event_plan_export_audit.claimed_operator_id：匿名时保留请求头声称的操作人。
+INFO  [alembic.runtime.migration] Running upgrade 0009_claimed_operator -> 0010_client_scope, event_plan_export_audit.client_scope：只记调用来源类别（loopback/remote/unset），不存 IP。
+INFO  [alembic.runtime.migration] Running upgrade 0010_client_scope -> 0011_drop_operator_identity, 删除运营白名单与签名 nonce：身份改由服务端配置决定，库里不再存任何密钥。
+INFO  [alembic.runtime.migration] Running upgrade 0011_drop_operator_identity -> 0012_audit_remark_length, 审计 remark 放宽到 512 字符（预留），导出只写聚合计数 materials_pruned=<n>。
+INFO  [alembic.runtime.migration] Running upgrade 0012_audit_remark_length -> 0013_audit_auth_mode, event_plan_export_audit.auth_mode：只记准入模式（token / disabled），不存令牌。
+EXIT = 0
+
+===== alembic current (最终) =====
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+0013_audit_auth_mode (head)
+EXIT = 0
+
+PG_VERSION_AFTER = PostgreSQL 16.16 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 12.3.0 20230508 (Anolis OS 12.3.0-15), 64-bit
+CURRENT_SCHEMA_SEARCH_PATH = ('alembic_2419_roundtrip4', 'alembic_2419_roundtrip4,public')
+ALEMBIC_VERSION_ROW = ('0013_audit_auth_mode',)
+TABLES_IN_SCHEMA = ['alembic_version', 'event_plan_draft', 'event_plan_export_audit']
+SCHEMA_DROPPED (remaining count) = 0
+PG16_ALEMBIC_EXIT = 0

@@ -6,10 +6,11 @@
 语义：
 - draft_id 路径参数声明为 uuid.UUID：非法形态由框架直接 422（不查库、不审计），
   不可能把 ../ 、%2e%2e、引号、分号或业务编号带进查询。
-- 操作人身份**只由服务端决定**（APP_EXPORT_OPERATOR_ID；任何 APP_ENV 都必须显式设置，
-  未配置即启动失败，只有本地 demo/测试显式打开逃生开关才以 unconfigured 运行），
-  审计与 X-Export-Operator-Id 写这个值；
-  请求里带不带身份头都不影响判定，缺签名头不会 401（题面没有签名要求）。
+- 操作人身份是**每次请求的当前用户**：路由在请求期调用 app.state.current_user_provider
+  .resolve(request)，把返回的 user_id 写进审计 operator 与 X-Export-Operator-Id。
+  默认提供方读鉴权中间件写入的 request.state.current_user（对接点见 current_user.py）；
+  拿不到当前用户 -> 401 CURRENT_USER_REQUIRED，不写审计，绝不回落到任何固定值。
+  请求里带不带 identity 头都不影响判定，缺签名头不会 401（题面没有签名要求）。
 - 请求里若出现 identity 头且取值明显非法（空值/超长/控制字符）-> 400 INVALID_IDENTITY_HEADER；
   这是输入合法性校验，不是身份校验。
 - 准入（可选，最小实现）：部署方设置 APP_EXPORT_TOKEN 后，请求必须出示该令牌——
@@ -17,7 +18,7 @@
   （hmac.compare_digest 常量时间比较），没出示/方案不对/不匹配
   -> 401 EXPORT_TOKEN_INVALID，且**不写审计行**。未配置令牌时（仅非生产允许）放行，
   响应头 X-Export-Auth-Mode: disabled 明示当前处于放行模式；校验通过时为 token。
-  令牌只表示「有准入」，不表示「是谁」：操作人仍只由 APP_EXPORT_OPERATOR_ID 决定。
+  令牌只表示「有准入」，不表示「是谁」：操作人仍只取当前用户。
 - 只有复核队列中 status=effective 的草稿可导出；否则 409。
   409 只由 status 决定：effective 但有效时间缺失（数据缺失）仍导出 200，
   页脚写「生效时间未记录」，文件名日期段回落到导出发生时刻。
@@ -32,6 +33,14 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.responses import Response
 
+from ..config import ExportAuthNotReady
+from ..current_user import (
+    CURRENT_USER_REQUIRED_CODE,
+    OPERATOR_RESOLUTION_CURRENT_USER,
+    CurrentUser,
+    CurrentUserUnavailable,
+    is_valid_user_id,
+)
 from ..security import (
     EXPORT_TOKEN_INVALID_CODE,
     ExportTokenInvalid,
@@ -40,7 +49,6 @@ from ..security import (
     validate_identity_headers,
     verify_export_token,
 )
-from ..config import ExportAuthNotReady
 from ..services.export_docx import TemplateMissing, content_disposition
 from ..services.export_service import (
     DraftNotEffectiveError,
@@ -50,27 +58,9 @@ from ..services.export_service import (
 
 router = APIRouter(prefix="/api/ops/event-plans", tags=["ops"])
 
+
 def get_export_service(request: Request) -> EventPlanExportService:
     return request.app.state.export_service
-
-
-def get_export_operator(request: Request) -> str:
-    """服务端操作人：部署方配置的一个 ID，请求侧无法影响它。
-
-    请求期兜底：配置缺失时抛 ExportAuthNotReady（全局处理器映射 503），
-    而不是让空身份进入审计、也不是抛裸 500。
-    """
-    operator = request.app.state.export_operator_id
-    if not operator:
-        raise ExportAuthNotReady(
-            "服务端未配置操作人（APP_EXPORT_OPERATOR_ID），拒绝在无身份的情况下写审计"
-        )
-    return operator
-
-
-def get_export_operator_resolution(request: Request) -> str:
-    """操作人解析来源：env（显式配置）/ fallback_default（本地逃生开关放行的 unconfigured）。"""
-    return request.app.state.export_operator_resolution
 
 
 def get_export_auth_token(request: Request) -> str:
@@ -83,6 +73,34 @@ def get_export_auth_mode(request: Request) -> str:
     return request.app.state.export_auth_mode
 
 
+def get_current_user(request: Request) -> CurrentUser:
+    """按**本次请求**向已装配的提供方解析当前用户。
+
+    - 提供方未装配（app.state 上没有，或为 None）-> ExportAuthNotReady（503）；
+    - 提供方返回 None / 非法 user_id / 抛异常 -> CurrentUserUnavailable（401）；
+    - 绝不读环境变量、不使用默认值或 unconfigured 回落；调用方负责在写审计前调用。
+    """
+    provider = getattr(request.app.state, "current_user_provider", None)
+    if provider is None:
+        raise ExportAuthNotReady(
+            "未装配当前用户提供方（鉴权工单对接点：create_app(current_user_provider=...) "
+            "或由鉴权中间件写入 request.state.current_user，见 README「当前用户对接点」）；"
+            "拒绝导出且不写审计"
+        )
+    try:
+        user = provider.resolve(request)
+    except Exception as exc:  # 鉴权上下文异常也按「拿不到当前用户」处理（fail-closed）
+        raise CurrentUserUnavailable(
+            "当前用户提供方解析失败；拒绝以任何固定身份导出，不写审计"
+        ) from exc
+    if user is None or not is_valid_user_id(getattr(user, "user_id", None)):
+        raise CurrentUserUnavailable(
+            "本次请求没有可用的当前用户（鉴权工单未提供或 user_id 非法）；"
+            "拒绝导出且不写审计，不使用固定值替代"
+        )
+    return user
+
+
 @router.get(
     "/{draft_id}/export.docx",
     response_class=Response,
@@ -90,11 +108,11 @@ def get_export_auth_mode(request: Request) -> str:
     responses={
         200: {"content": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document": {}}},
         400: {"description": "identity 头取值非法（INVALID_IDENTITY_HEADER）"},
-        401: {"description": "导出准入失败（EXPORT_TOKEN_INVALID）：没出示令牌 / 方案不对 / 令牌不匹配"},
+        401: {"description": "当前用户缺失（CURRENT_USER_REQUIRED）或准入失败（EXPORT_TOKEN_INVALID）"},
         404: {"description": "草稿不存在"},
         409: {"description": "草稿未生效（status != effective，409 只由 status 决定）"},
         422: {"description": "draft_id 不是合法 UUID"},
-        503: {"description": "服务端身份/准入配置缺失（EXPORT_AUTH_NOT_READY）"},
+        503: {"description": "服务端未装配当前用户提供方/准入配置缺失（EXPORT_AUTH_NOT_READY）"},
         500: {"description": "Word 模板缺失（TEMPLATE_MISSING）"},
     },
 )
@@ -105,8 +123,6 @@ def export_event_plan_docx(
         description="活动方案草稿 ID（UUID 主键；业务编号不再接受）",
     ),
     service: EventPlanExportService = Depends(get_export_service),
-    operator: str = Depends(get_export_operator),
-    operator_resolution: str = Depends(get_export_operator_resolution),
     auth_token: str = Depends(get_export_auth_token),
     auth_mode: str = Depends(get_export_auth_mode),
 ) -> Response:
@@ -126,7 +142,7 @@ def export_event_plan_docx(
                 "reason": exc.reason,
             },
         ) from exc
-    # 请求自带的 identity 头只做格式体检：值明显非法 -> 400；合法就忽略（身份不来自请求）
+    # 请求自带的 identity 头只做格式体检：值明显非法 -> 400；合法就忽略（身份不来自请求头）
     try:
         validate_identity_headers(request.headers)
     except InvalidIdentityHeader as exc:
@@ -138,12 +154,21 @@ def export_event_plan_docx(
                 "reason": exc.reason,
             },
         ) from exc
+    # 当前用户按每次请求解析，且在任何读写之前：拿不到就 401，绝不落审计。
+    try:
+        current_user = get_current_user(request)
+    except CurrentUserUnavailable as exc:
+        raise HTTPException(
+            status_code=401,
+            detail={"code": CURRENT_USER_REQUIRED_CODE, "message": str(exc)},
+        ) from exc
+    operator = current_user.user_id
     try:
         # 传参走 ORM 查询条件（参数化），不做 SQL 字符串拼接
         result = service.export(
             draft_id=draft_id,
             operator=operator,
-            operator_resolution=operator_resolution,
+            operator_resolution=OPERATOR_RESOLUTION_CURRENT_USER,
             client_scope=client_scope,
             auth_mode=auth_mode,
         )
@@ -172,8 +197,9 @@ def export_event_plan_docx(
             "X-Export-Draft-Id": str(result.draft_id),
             # 题面规范名（percent-encoding；HTTP 头必须是 ASCII）：供调用方核对命名规则
             "X-Export-File-Name": quote(filename),
-            "X-Export-Operator-Id": operator,
-            # 身份来源：env（显式配置）/ fallback_default（仅逃生开关放行的 unconfigured）
+            # 本次请求的当前用户（与审计 operator 同值）
+            "X-Export-Operator-Id": result.operator,
+            # 身份来源：current_user（每次请求向鉴权工单接口取当前用户）
             "X-Export-Operator-Resolution": result.operator_resolution,
             "X-Export-Channel": "internal_download",
             # 准入模式：token（本次带了匹配令牌）/ disabled（部署未启用准入，放行）

@@ -3,8 +3,9 @@
 用法：python scripts/api_check.py（**不需要**任何环境变量、不需要任何密钥）
 产物：evidence/http-check.log（真实原始输出）
 
-口径：请求不带任何认证头；操作人身份来自服务端配置（任何 APP_ENV 未配置即启动失败，
-本地取证显式置逃生开关才以 unconfigured 运行）。
+口径（返修第 1 轮后）：请求不要求任何签名头；操作人身份 = 每次请求的当前用户（由鉴权工单
+接口桩/mock 注入：本脚本显式注入 StubCurrentUserProvider / DemoHeaderCurrentUserProvider）。
+拿不到当前用户时 401 CURRENT_USER_REQUIRED 且不写审计，绝不回落固定值。
 脚本同时证明「带了 identity 头也只被忽略」「头值非法只是 400」「缺任何头都不会 401」。
 服务只在本机回环端口上启动，用完立即关闭；数据为虚构草稿。
 
@@ -38,15 +39,13 @@ from pathlib import Path
 import uvicorn
 from docx import Document
 
-# 取证脚本专用：与 conftest 同口径，在 import event_plan_export.main（模块级 create_app）
-# 之前显式打开本地逃生开关；服务化部署禁止设置该变量。
-os.environ.setdefault("APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED", "1")
 from zoneinfo import ZoneInfo
 
-from event_plan_export.config import (
-    OPERATOR_RESOLUTION_FALLBACK,
-    Settings,
-    UNCONFIGURED_OPERATOR_ID,
+from event_plan_export.__main__ import DEV_SERVER_HOST
+from event_plan_export.config import Settings
+from event_plan_export.current_user import (
+    DemoHeaderCurrentUserProvider,
+    StubCurrentUserProvider,
 )
 from event_plan_export.main import create_app
 from event_plan_export.db import Base, make_engine, make_session_factory
@@ -69,7 +68,7 @@ EVIDENCE_DIR = ROOT / "evidence"
 
 def free_port() -> int:
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
+        sock.bind((DEV_SERVER_HOST, 0))
         return int(sock.getsockname()[1])
 
 
@@ -180,22 +179,22 @@ def run_auth_stage(ids: dict, db_path: Path) -> list[str]:
     out: list[str] = []
 
     def emit(text: str = "") -> None:
-        out.append(text.replace("127.0.0.1", "loopback-host"))
+        out.append(text.replace(DEV_SERVER_HOST, "loopback-host"))
 
     token = uuid.uuid4().hex + uuid.uuid4().hex
     app = make_app("sqlite:///" + str(db_path), export_auth_token=token)
     port = free_port()
     server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+        uvicorn.Config(app, host=DEV_SERVER_HOST, port=port, log_level="warning")
     )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     try:
-        base = "http://127.0.0.1:" + str(port) + "/api/ops/event-plans"
+        base = "http://" + DEV_SERVER_HOST + ":" + str(port) + "/api/ops/event-plans"
         ready = False
         for _ in range(160):
             try:
-                urllib.request.urlopen("http://127.0.0.1:" + str(port) + "/healthz", timeout=1)
+                urllib.request.urlopen("http://" + DEV_SERVER_HOST + ":" + str(port) + "/healthz", timeout=1)
                 ready = True
                 break
             except Exception:  # noqa: BLE001 - 服务还没起来就重试
@@ -205,7 +204,7 @@ def run_auth_stage(ids: dict, db_path: Path) -> list[str]:
             return out
 
         health = json.loads(
-            urllib.request.urlopen("http://127.0.0.1:" + str(port) + "/healthz", timeout=2).read()
+            urllib.request.urlopen("http://" + DEV_SERVER_HOST + ":" + str(port) + "/healthz", timeout=2).read()
         )
         emit("=== 可选准入（APP_EXPORT_TOKEN）真 HTTP 实测 ===")
         emit("auth_mode_enabled = True")
@@ -283,98 +282,109 @@ def run_auth_stage(ids: dict, db_path: Path) -> list[str]:
     return out
 
 
-def run_unconfigured_stage(ids: dict, db_path: Path) -> list[str]:
-    """r56 操作人未配置的真 HTTP 实测：启动 fail-fast + 唯一逃生开关的可区分输出。
+def run_current_user_stage(ids: dict, db_path: Path) -> list[str]:
+    """返修第 1 轮：操作人 = 每次请求的当前用户（鉴权工单接口桩注入）真 HTTP 实测。
 
-    两段都在本机回环端口上跑：
-      1) 未置 APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED -> create_app(Settings(...)) 直接 SystemExit(2)；
-      2) 置 1 -> 应用启动成功，导出 200，响应头 X-Export-Operator-Resolution: fallback_default，
-         审计行 operator=unconfigured / operator_resolution=fallback_default / remark 带 operator_unconfigured=1。
-    日志里只有模式名与状态码，没有任何身份人名或密钥。
+    1) 用 DemoHeaderCurrentUserProvider 模拟鉴权工单返回的当前用户：同一应用、同一草稿，
+       两次请求带不同的 X-Demo-User-Id -> 都 200；响应头与审计 operator 各自对应当前用户；
+    2) 用 StubCurrentUserProvider(None) 模拟拿不到当前用户 -> 401 CURRENT_USER_REQUIRED，
+       审计零新增、无 X-Export-Operator-Id；绝不用固定值代替。
+    日志里只有模拟 user_id 与状态码，没有任何口令或令牌。
     """
     out: list[str] = []
 
     def emit(text: str = "") -> None:
-        out.append(text.replace("127.0.0.1", "loopback-host"))
+        out.append(text.replace(DEV_SERVER_HOST, "loopback-host"))
 
-    allow_env = "APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED"
-    saved = os.environ.get(allow_env)
     settings_args = dict(
         database_url="sqlite:///" + str(db_path),
         export_timezone="Asia/Shanghai",
         auto_create_tables=False,
         template_path="",
-        export_operator_id=UNCONFIGURED_OPERATOR_ID,
-        export_operator_resolution=OPERATOR_RESOLUTION_FALLBACK,
     )
 
-    emit("=== 操作人未配置：全环境启动 fail-fast 与唯一本地逃生开关（真 HTTP） ===")
-    os.environ.pop(allow_env, None)
-    startup_exit = ""
-    try:
-        create_app(Settings(**settings_args))
-    except SystemExit as exc:
-        startup_exit = str(exc)
-    emit("startup_without_allow_unconfigured = SystemExit(" + startup_exit + ")")
-    emit("startup_blocked_without_allow_unconfigured = " + str(startup_exit == "2"))
-    emit("executable_fallback_path_exists = " + str(allow_env == "APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED"))
-    emit("")
+    def _run(app, body) -> None:
+        port = free_port()
+        server = uvicorn.Server(
+            uvicorn.Config(app, host=DEV_SERVER_HOST, port=port, log_level="warning")
+        )
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        try:
+            root = "http://" + DEV_SERVER_HOST + ":" + str(port)
+            ready = False
+            for _ in range(160):
+                try:
+                    urllib.request.urlopen(root + "/healthz", timeout=1)
+                    ready = True
+                    break
+                except Exception:  # noqa: BLE001 - 服务还没起来就重试
+                    time.sleep(0.25)
+            if not ready:
+                emit("CURRENT_USER_STAGE = SKIPPED（服务未就绪）")
+                return
+            body(root)
+        finally:
+            server.should_exit = True
+            thread.join(timeout=15)
 
-    os.environ[allow_env] = "1"
-    app = create_app(Settings(**settings_args))
-    port = free_port()
-    server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    emit("=== 返修：操作人=每次请求的当前用户（鉴权工单接口桩注入，真 HTTP） ===")
+    emit("--- 同一应用、同一草稿：接口桩按请求给出不同当前用户 ---")
+    before = len(audit_rows(db_path, ids["effective"]))
+    app_stub = create_app(
+        Settings(**settings_args), current_user_provider=DemoHeaderCurrentUserProvider()
     )
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    try:
-        base = "http://127.0.0.1:" + str(port) + "/api/ops/event-plans"
-        ready = False
-        for _ in range(160):
-            try:
-                urllib.request.urlopen("http://127.0.0.1:" + str(port) + "/healthz", timeout=1)
-                ready = True
-                break
-            except Exception:  # noqa: BLE001 - 服务还没起来就重试
-                time.sleep(0.25)
-        if not ready:
-            emit("UNCONFIGURED_STAGE = SKIPPED（服务未就绪）")
-            return out
-        health = json.loads(
-            urllib.request.urlopen("http://127.0.0.1:" + str(port) + "/healthz", timeout=2).read()
-        )
-        emit("allow_unconfigured = 1")
-        emit("healthz_operator_id = " + str(health.get("operator_id")))
-        emit("healthz_operator_resolution = " + str(health.get("operator_resolution")))
-        code, headers, body_bytes = http_get(base + "/" + ids["effective"] + "/export.docx")
-        emit("unconfigured_export_status = " + str(code))
-        emit("unconfigured_response_bytes = " + str(len(body_bytes)))
-        emit(
-            "unconfigured_operator_header = "
-            + header_value(headers, "X-Export-Operator-Id")
-        )
-        emit(
-            "unconfigured_resolution_header = "
-            + header_value(headers, "X-Export-Operator-Resolution")
-        )
-        rows = audit_rows(db_path, ids["effective"])
-        flagged = [row for row in rows if "operator_unconfigured=1" in str(row.get("remark"))]
-        latest = flagged[-1] if flagged else {}
-        emit("unconfigured_audit_rows_flagged = " + str(len(flagged)))
-        emit("unconfigured_audit_operator = " + str(latest.get("operator")))
-        emit("unconfigured_audit_resolution = " + str(latest.get("operator_resolution")))
-        emit("unconfigured_audit_remark = " + str(latest.get("remark")))
-        emit("unconfigured_remark_flagged = " + str(bool(flagged)))
+
+    def _stub_stage(root: str) -> None:
+        base = root + "/api/ops/event-plans"
+        health = json.loads(urllib.request.urlopen(root + "/healthz", timeout=2).read())
+        emit("identity_source = " + str(health.get("identity_source")))
+        emit("current_user_provider = " + str(health.get("current_user_provider")))
+        emit("healthz_has_operator_id = " + str("operator_id" in health))
+        emit("audit_rows_before_current_user_stage = " + str(before))
+        for uid in ("ops_alice_07", "ops_bob_07"):
+            code, headers, body_bytes = http_get(
+                base + "/" + ids["effective"] + "/export.docx",
+                headers={"X-Demo-User-Id": uid},
+            )
+            emit("request_current_user = " + uid)
+            emit("current_user_export_status = " + str(code))
+            emit("current_user_response_bytes = " + str(len(body_bytes)))
+            emit("current_user_operator_header = " + header_value(headers, "X-Export-Operator-Id"))
+            emit("current_user_resolution_header = " + header_value(headers, "X-Export-Operator-Resolution"))
+            rows = audit_rows(db_path, ids["effective"])
+            latest = rows[-1] if rows else {}
+            emit("current_user_audit_operator = " + str(latest.get("operator")))
+            emit("current_user_audit_resolution = " + str(latest.get("operator_resolution")))
+            emit("")
+        after = audit_rows(db_path, ids["effective"])
+        ops = [row["operator"] for row in after[before:]]
+        emit("per_request_audit_operators = " + json.dumps(ops))
+        emit("per_request_different_users_recorded = " + str(ops == ["ops_alice_07", "ops_bob_07"]))
         emit("")
-    finally:
-        server.should_exit = True
-        thread.join(timeout=15)
-        if saved is None:
-            os.environ.pop(allow_env, None)
-        else:
-            os.environ[allow_env] = saved
+
+    _run(app_stub, _stub_stage)
+
+    emit("--- 拿不到当前用户（StubCurrentUserProvider(None)）：拒绝导出且不落审计 ---")
+    before_missing = len(audit_rows(db_path, ids["effective"]))
+    app_none = create_app(
+        Settings(**settings_args), current_user_provider=StubCurrentUserProvider(None)
+    )
+
+    def _none_stage(root: str) -> None:
+        base = root + "/api/ops/event-plans"
+        code, headers, body_bytes = http_get(
+            base + "/" + ids["effective"] + "/export.docx"
+        )
+        emit("missing_current_user_status = " + str(code))
+        emit("missing_current_user_code = " + str(json.loads(body_bytes.decode("utf-8", "replace")).get("detail", {}).get("code")))
+        emit("missing_current_user_operator_header_present = " + str(bool(header_value(headers, "X-Export-Operator-Id"))))
+        emit("missing_current_user_audit_added = " + str(len(audit_rows(db_path, ids["effective"])) - before_missing))
+        emit("")
+
+    _run(app_none, _none_stage)
     return out
+
 
 
 def main() -> int:
@@ -383,7 +393,7 @@ def main() -> int:
     lines: list[str] = []
 
     def emit(text: str = "") -> None:
-        safe = text.replace("127.0.0.1", "loopback-host")
+        safe = text.replace(DEV_SERVER_HOST, "loopback-host")
         lines.append(safe)
         print(safe)
 
@@ -394,17 +404,17 @@ def main() -> int:
 
     app = make_app("sqlite:///" + str(db_path))
     server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+        uvicorn.Config(app, host=DEV_SERVER_HOST, port=port, log_level="warning")
     )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
 
     try:
-        base = "http://127.0.0.1:" + str(port) + "/api/ops/event-plans"
+        base = "http://" + DEV_SERVER_HOST + ":" + str(port) + "/api/ops/event-plans"
         ready = False
         for _ in range(160):
             try:
-                urllib.request.urlopen("http://127.0.0.1:" + str(port) + "/healthz", timeout=1)
+                urllib.request.urlopen("http://" + DEV_SERVER_HOST + ":" + str(port) + "/healthz", timeout=1)
                 ready = True
                 break
             except Exception:  # noqa: BLE001 - 服务还没起来就重试
@@ -419,8 +429,9 @@ def main() -> int:
         emit("started_at_utc = " + datetime.now(timezone.utc).isoformat())
         emit("base_url = " + base)
         emit("server_ready = " + str(ready))
-        emit("server_operator_id = " + str(app.state.export_operator_id))
-        emit("server_operator_resolution = " + str(app.state.export_operator_resolution))
+        emit("server_identity_source = current_user_provider")
+        emit("server_current_user_provider = " + str(app.state.current_user_provider.name))
+        emit("server_operator_id = <per-request current user; not a process setting>")
         emit("")
 
         for status in ("effective", "in_review", "draft", "rejected"):
@@ -506,7 +517,7 @@ def main() -> int:
         effective_path = "/api/ops/event-plans/" + effective_id + "/export.docx"
         effective_url = base + "/" + effective_id + "/export.docx"
 
-        emit("--- identity headers are ignored（身份只来自服务端配置） ---")
+        emit("--- identity headers are ignored（操作人只来自本次请求的当前用户 provider） ---")
         emit("SIGNATURE_REQUIRED = False")
         ignored_cases = (
             ("no_headers", {}),
@@ -621,10 +632,10 @@ def main() -> int:
     # 必须在删临时库之前跑（第二段读的是同一个库里的同一批草稿与审计行）。
     try:
         auth_lines = run_auth_stage(ids, db_path)
-        unconfigured_lines = run_unconfigured_stage(ids, db_path)
+        current_user_lines = run_current_user_stage(ids, db_path)
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
-    for line in auth_lines + unconfigured_lines:
+    for line in auth_lines + current_user_lines:
         lines.append(line)
         print(line)
 

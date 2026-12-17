@@ -4,7 +4,9 @@
 产物：evidence/curl-repro.log（真实原始输出：HTTP 状态行、Content-Type、
 Content-Disposition 文件名、导出字节数、审计条数变化）
 
-身份口径：不需要任何认证头/签名头，操作人由服务端 APP_EXPORT_OPERATOR_ID 决定。
+身份口径：不需要任何认证头/签名头；操作人由每次请求的当前用户提供方决定。
+本脚本在进程内显式注入 StubCurrentUserProvider(DEMO_OPERATOR) 模拟鉴权工单已确认的当前用户，
+不是进程配置、不是默认值；拿不到当前用户时路由返回 401 CURRENT_USER_REQUIRED 且不写审计。
 服务只在本机回环端口启动，用完即关；数据全部虚构。
 """
 from __future__ import annotations
@@ -24,7 +26,9 @@ sys.path.insert(0, str(ROOT))
 from event_plan_export.demo_seed import (  # noqa: E402
     DEMO_EFFECTIVE_DRAFT_ID,
     DEMO_IN_REVIEW_DRAFT_ID,
+    DEMO_OPERATOR,
 )
+from event_plan_export.__main__ import DEV_SERVER_HOST  # noqa: E402
 BOOT_MARK = "event-plan-export-demo"
 
 
@@ -48,9 +52,9 @@ def main() -> int:
     env["PYTHONIOENCODING"] = "utf-8"
     env["APP_DATABASE_URL"] = database_url
     env["APP_AUTO_CREATE_TABLES"] = "0"
-    # 本地取证：显式打开「仅本地逃生开关」，让操作人以 unconfigured 身份起服务；
-    # 不设时任何 APP_ENV 缺 APP_EXPORT_OPERATOR_ID 都会启动即 SystemExit(2)。
-    env["APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED"] = "1"
+    # 旧版进程级操作人变量已移除；即便残留也不参与身份判定（显式清掉避免误导）。
+    env.pop("APP_EXPORT_OPERATOR_ID", None)
+    env.pop("APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED", None)
     env.pop("APP_SECURITY_PROFILE", None)
     env.pop("APP_EXPORT_UNSIGNED", None)
     lines: list[str] = []
@@ -61,7 +65,7 @@ def main() -> int:
         lines.append(safe)
         print(safe)
 
-    emit("=== 三步复现真机取证（临时 SQLite + 真 uvicorn + curl） ===")
+    emit("=== 三步复现真机取证（临时 SQLite + 真 uvicorn + curl + 当前用户桩） ===")
     emit("$ python scripts/seed_demo_data.py --database-url sqlite:///<tmp>/repro.db")
     seeded = subprocess.run(
         [sys.executable, "scripts/seed_demo_data.py", "--database-url", database_url],
@@ -77,15 +81,31 @@ def main() -> int:
     emit("SEED_EXIT=" + str(seeded.returncode))
 
     port = 18000
-    base = "http://127.0.0.1:" + str(port)
-    server = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "event_plan_export.main:app",
-         "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
-        cwd=str(ROOT),
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    base = "http://" + DEV_SERVER_HOST + ":" + str(port)
+    import threading
+
+    import uvicorn
+
+    from event_plan_export.config import Settings
+    from event_plan_export.current_user import StubCurrentUserProvider
+    from event_plan_export.main import create_app
+
+    app = create_app(
+        Settings(
+            database_url=database_url,
+            export_timezone="Asia/Shanghai",
+            auto_create_tables=False,
+            template_path="",
+            export_auth_token="",
+            export_auth_mode="disabled",
+        ),
+        current_user_provider=StubCurrentUserProvider(DEMO_OPERATOR),
     )
+    server = uvicorn.Server(
+        uvicorn.Config(app, host=DEV_SERVER_HOST, port=port, log_level="warning")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
     try:
         ready = wait_ready(base + "/healthz")
         emit("SERVER_READY=" + str(ready))
@@ -154,11 +174,8 @@ def main() -> int:
         for row in rows:
             emit("  audit operator=%s file_name=%s channel=%s" % row)
     finally:
-        server.terminate()
-        try:
-            server.wait(timeout=10)
-        except subprocess.TimeoutExpired:  # pragma: no cover
-            server.kill()
+        server.should_exit = True
+        thread.join(timeout=10)
     emit("SERVER_TERMINATED=True")
     log = ROOT / "evidence" / "curl-repro.log"
     log.parent.mkdir(parents=True, exist_ok=True)

@@ -1,8 +1,8 @@
 """离线确定性演示：进程内 TestClient，无网络、不监听端口、不需要 uvicorn。
 
-身份口径（题面口径）：请求**不带任何自定义头**，操作人身份由服务端配置决定
-（APP_EXPORT_OPERATOR_ID；任何 APP_ENV 都必须显式设置，demo 用本地逃生开关显式放行 unconfigured）；
-导出接口不要求签名头，缺头不会 401。
+身份口径：演示显式注入 StubCurrentUserProvider（模拟鉴权工单已确认的当前用户 ops_2026），
+每个请求都向它解析当前用户；导出接口不要求签名头，缺头不会 401。
+这是本地 demo 的接口桩，不是进程级固定身份：生产由鉴权中间件提供真实当前用户。
 
 用法：python -m event_plan_export.demo
 
@@ -16,7 +16,7 @@
     AC4 物料清单无任何价格列（名称/数量/负责角色），全文无价格词
     PRUNED_FIELDS=<n>（响应头 X-Export-Pruned-Fields 的实测值，只有数字）
     AUDIT_REMARK=materials_pruned=<n>（按审计 ID 回读，只有聚合数字、没有键名）
-    OPERATOR_RESOLUTION=fallback_default（演示不设 APP_EXPORT_OPERATOR_ID，显式置本地逃生开关放行 unconfigured）
+    OPERATOR_RESOLUTION=current_user（审计 operator 来自本次请求的当前用户桩）
     最后一行回读仓库内静态样例（samples/），同样口径
 
 输出是确定性的（不含时间戳/随机值），可直接与 README/交付正文对照。
@@ -31,16 +31,14 @@ import io
 import os
 from datetime import datetime, timezone as dt_timezone
 
-# demo 专用：本地演示没有部署方配置，显式打开「允许未配置操作人」的本地逃生开关；
-# 服务化部署禁止设置该变量（未配置必须在启动期 fail-fast）。
-os.environ.setdefault("APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED", "1")
 from pathlib import Path
 from urllib.parse import unquote
 
 from docx import Document
 from fastapi.testclient import TestClient
 
-from .config import Settings, resolve_export_operator
+from .config import Settings
+from .current_user import OPERATOR_RESOLUTION_CURRENT_USER, StubCurrentUserProvider
 from .db import Base, make_engine, make_session_factory
 from .demo_seed import (
     DEMO_EFFECTIVE_AT,
@@ -117,17 +115,16 @@ def _audit_remark(session_factory, audit_id: str | None) -> str:
         return "" if row is None or row.remark is None else row.remark
 
 
-def _build_app(session_factory, operator_id: str, operator_resolution: str):
-    """装配一个独立内存库的应用：身份来自服务端配置（不发任何签名头）。"""
+def _build_app(session_factory, current_user_id: str):
+    """装配一个独立内存库的应用：显式注入模拟鉴权工单的当前用户桩。"""
     app = create_app(
         Settings(
             database_url="sqlite+pysqlite:///:memory:",
             export_timezone="Asia/Shanghai",
             auto_create_tables=True,
             template_path="",
-            export_operator_id=operator_id,
-            export_operator_resolution=operator_resolution,
-        )
+        ),
+        current_user_provider=StubCurrentUserProvider(current_user_id),
     )
     from .gateway.review_queue import LocalMirrorReviewQueueClient
 
@@ -193,10 +190,9 @@ def main(argv: list[str] | None = None) -> int:
     Base.metadata.create_all(bind=engine)
     session_factory = make_session_factory(engine)
     ids = _seed(session_factory, fixed_now)
-    # 演示端不设置 APP_EXPORT_OPERATOR_ID：显式打开本地逃生开关后取 unconfigured（表示未配置），
-    # 解析来源随输出打印（OPERATOR_RESOLUTION=...），审计 remark 带 operator_unconfigured=1。
-    operator_id, operator_resolution = resolve_export_operator()
-    app = _build_app(session_factory, operator_id, operator_resolution)
+    # 演示端显式注入当前用户桩（模拟鉴权工单确认的用户 ops_2026）：每个请求重新解析，
+    # 审计 operator 取该值、operator_resolution=current_user；不使用任何进程级固定身份配置。
+    app = _build_app(session_factory, DEMO_OPERATOR)
 
     # 题面口径：请求不带任何自定义头（没有签名头、也没有 X-Operator-Id）
     with TestClient(app, client=("127.0.0.1", 50000)) as client:
@@ -245,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
             "AUDIT_REMARK=%s"
             % _audit_remark(session_factory, ok.headers.get("X-Export-Audit-Id"))
         )
-        print("OPERATOR_RESOLUTION=%s" % operator_resolution)
+        print("OPERATOR_RESOLUTION=%s" % OPERATOR_RESOLUTION_CURRENT_USER)
         if fixed_now is not None:
             # 只有固定 --now 时字节才可复现，才打印 sha256（默认演示仍是 8 行）
             print("DOCX_SHA256=%s 文件名=%s" % (hashlib.sha256(ok.content).hexdigest(), unquote(

@@ -1,12 +1,15 @@
-"""身份口径 + 入参校验（AC4 审计身份的回归测试）。
+"""入参校验 + 当前用户身份口径（AC4 审计身份的回归测试）。
 
-题面只要求「已生效活动方案导出 Word」，没有要求调用方证明身份。本仓的身份口径：
-- 操作人身份**只来自服务端配置**（app.state.export_operator_id <- APP_EXPORT_OPERATOR_ID；
-  任何 APP_ENV 未配置都启动即 SystemExit(2)，只有本地逃生开关放行 unconfigured，表示「未配置」）
-- 导出请求**不需要任何认证头**：不带任何头 -> 200；带了 identity 头也一律忽略
+返修第 1 轮后的口径：
+- 审计 operator 是**每次请求的当前用户**：由注入的 CurrentUserProvider 在该请求里解析
+  （默认适配器读鉴权中间件写入的 request.state.current_user；测试用显式注入的桩用户），
+  operator_resolution 恒为 current_user；没有进程级固定操作人，也没有环境变量身份配置
+- 导出请求不要求任何**签名**头：准入令牌（可选、独立开关）之外，不带任何自定义头 -> 200；
+  客户端自报的 X-Operator-Id / X-Operator-Signature 一律不参与身份判定
 - 请求里唯一的硬约束是头值本身要合法：空值 / 超长 / 控制字符 -> 400 INVALID_IDENTITY_HEADER
-  （这是输入校验，不是认证：绝不会因为「缺签名」而 401）
-- 审计 operator 恒等于服务端配置值，operator_resolution 记 env / fallback_default
+  （这是输入校验，不是认证；拿不到当前用户时则是 401 CURRENT_USER_REQUIRED）
+- 本文件聚焦入参校验与「固定身份已移除」；逐请求切换用户/缺用户拒绝见
+  tests/test_operator_resolution.py
 
 库表里不存在任何密钥列（operators 表与 HMAC 链路已整体删除），因此也没有签名夹具。
 """
@@ -17,12 +20,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from event_plan_export.config import (
-    DEFAULT_EXPORT_OPERATOR_ID,
-    EXPORT_OPERATOR_ID_ENV,
-    Settings,
-    read_export_operator_id,
-)
+from event_plan_export.config import Settings
 from event_plan_export.demo_seed import DEMO_OPERATOR
 from event_plan_export.models import EventPlanExportAudit, EventPlanDraft
 from event_plan_export.security import (
@@ -50,7 +48,7 @@ def test_export_works_without_any_auth_header(client, effective_draft_id, audit_
     rows = audit_rows()
     assert len(rows) == 1
     assert rows[0].operator == DEMO_OPERATOR
-    assert rows[0].operator_resolution == "env"
+    assert rows[0].operator_resolution == "current_user"
 
 
 def test_no_401_and_no_auth_challenge_anywhere(client, effective_draft_id):
@@ -71,13 +69,13 @@ def test_no_401_and_no_auth_challenge_anywhere(client, effective_draft_id):
     ],
 )
 def test_identity_headers_are_ignored(client, effective_draft_id, audit_rows, headers):
-    """客户端自报身份 / 伪造签名一律被忽略：仍 200，审计里仍是服务端配置的操作人。"""
+    """客户端自报身份 / 伪造签名一律被忽略：仍 200，审计里仍是本次请求的当前用户（注入桩）。"""
     response = client.get(export_path(effective_draft_id), headers=headers)
     assert response.status_code == 200, response.text
     rows = audit_rows()
     assert len(rows) == 1
     assert rows[0].operator == DEMO_OPERATOR
-    assert rows[0].operator_resolution == "env"
+    assert rows[0].operator_resolution == "current_user"
 
 
 def test_ignored_headers_produce_identical_bytes(client, effective_draft_id):
@@ -225,48 +223,45 @@ def test_client_scope_of_never_raises_on_non_http_context():
     assert client_scope_of(SimpleNamespace(client=None)) == "unset"
 
 
-# ---------- 服务端配置：APP_EXPORT_OPERATOR_ID ----------
+# ---------- 返修第 1 轮：不再有进程级固定操作人配置 ----------
 
 
-def test_operator_id_comes_from_env(monkeypatch):
-    monkeypatch.setenv(EXPORT_OPERATOR_ID_ENV, "ops_from_env")
-    assert read_export_operator_id() == "ops_from_env"
-    app = make_app("sqlite+pysqlite:///:memory:")
-    assert app.state.export_operator_id == DEMO_OPERATOR  # make_app 显式传了演示操作人
-
-
-def test_operator_id_defaults_when_env_missing(monkeypatch):
-    monkeypatch.delenv(EXPORT_OPERATOR_ID_ENV, raising=False)
-    monkeypatch.delenv("APP_ENV", raising=False)  # 取值层回落 unconfigured；启动闸门另行把关
-    assert read_export_operator_id() == DEFAULT_EXPORT_OPERATOR_ID == "unconfigured"
-    assert Settings.from_env().export_operator_id == "unconfigured"
-    assert Settings.from_env().export_operator_resolution == "fallback_default"
-
-
-def test_operator_id_default_applies_to_real_app(monkeypatch):
-    """置本地逃生开关时，进程默认应用用 unconfigured（服务化部署必须显式配置）。"""
-    monkeypatch.delenv(EXPORT_OPERATOR_ID_ENV, raising=False)
-    monkeypatch.delenv("APP_ENV", raising=False)
+def test_settings_and_app_have_no_fixed_operator_fields(monkeypatch):
+    """Settings/app.state 都没有 export_operator_id / resolution 之类固定身份字段。"""
+    monkeypatch.setenv("APP_EXPORT_OPERATOR_ID", "ops_from_env")
     monkeypatch.setenv("APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED", "1")
+    monkeypatch.delenv("APP_ENV", raising=False)
+    settings = Settings.from_env()
+    assert not hasattr(settings, "export_operator_id")
+    assert not hasattr(settings, "export_operator_resolution")
+    app = make_app("sqlite+pysqlite:///:memory:")
+    assert not hasattr(app.state, "export_operator_id")
+    assert not hasattr(app.state, "export_operator_resolution")
+    assert app.state.current_user_provider.name == "stub"
+
+
+def test_operator_env_does_not_override_current_user(monkeypatch, client, effective_draft_id, audit_rows):
+    """即使进程里残留 APP_EXPORT_OPERATOR_ID=ops_from_env，审计仍只认本次请求的当前用户。"""
+    monkeypatch.setenv("APP_EXPORT_OPERATOR_ID", "ops_from_env")
+    monkeypatch.setenv("APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED", "1")
+    response = client.get(export_path(effective_draft_id))
+    assert response.status_code == 200, response.text
+    assert response.headers["X-Export-Operator-Id"] == DEMO_OPERATOR
+    assert audit_rows()[0].operator == DEMO_OPERATOR
+    assert audit_rows()[0].operator_resolution == "current_user"
+
+
+def test_default_app_has_no_fixed_operator_and_uses_request_state(monkeypatch):
+    """进程默认应用 create_app()：只装默认 request_state 提供方，不预置任何固定操作人。"""
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("APP_EXPORT_TOKEN", raising=False)
+    monkeypatch.setenv("APP_EXPORT_OPERATOR_ID", "ops_from_env")
+    from event_plan_export.current_user import RequestStateCurrentUserProvider
     from event_plan_export.main import create_app
 
     app = create_app()
-    assert app.state.export_operator_id == "unconfigured"
-
-
-@pytest.mark.parametrize("bad", ["ops demo", "ops/../../etc", "a" * 65, "运维甲", "ops;rm"])
-def test_invalid_operator_id_env_fails_startup(monkeypatch, bad):
-    monkeypatch.setenv(EXPORT_OPERATOR_ID_ENV, bad)
-    with pytest.raises(SystemExit):
-        read_export_operator_id()
-
-
-@pytest.mark.parametrize("blank", ["", "  ", "\t"])
-def test_blank_operator_id_env_falls_back_to_default(monkeypatch, blank):
-    """空值/纯空白等于「没配」：落 unconfigured，不因为空串而拒绝启动。"""
-    monkeypatch.setenv(EXPORT_OPERATOR_ID_ENV, blank)
-    monkeypatch.delenv("APP_ENV", raising=False)
-    assert read_export_operator_id() == DEFAULT_EXPORT_OPERATOR_ID
+    assert isinstance(app.state.current_user_provider, RequestStateCurrentUserProvider)
+    assert not hasattr(app.state, "export_operator_id")
 
 
 def test_healthz_reports_identity_source(session_factory):
@@ -274,10 +269,11 @@ def test_healthz_reports_identity_source(session_factory):
     with TestClient(app, client=("127.0.0.1", 50000)) as probe:
         body = probe.get("/healthz").json()
     assert body["status"] == "ok"
-    assert body["identity_source"] == "server_env"
-    # 解析来源另列一栏：make_app 显式传操作人，因此是 env 而不是回落值
-    assert body["operator_resolution"] == "env"
+    assert body["identity_source"] == "current_user_provider"
+    # 只报告提供方名称，不报告任何用户标识；请求期解析结果只进审计/导出响应头
+    assert body["current_user_provider"] == "stub"
     assert body["signature_required"] is False
+    assert "operator_id" not in body and "operator_resolution" not in body
 
 
 # ---------- 库里没有任何密钥 ----------

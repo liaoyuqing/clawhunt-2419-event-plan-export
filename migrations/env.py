@@ -35,7 +35,9 @@ if config.config_file_name is not None:
 # 导致「只想跑迁移」也会因为没给档位而 SystemExit。迁移与安全档无关。
 database_url = os.environ.get("APP_DATABASE_URL") or _default_database_url()
 ensure_sqlite_dir(database_url)
-config.set_main_option("sqlalchemy.url", database_url)
+# ConfigParser 会把 % 当插值语法；PostgreSQL 口令/查询参数经 URL 编码后含 %，
+# set_main_option 前必须转义为 %%，否则迁移在解析 URL 时直接 ValueError（口令本身不落盘）。
+config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 
@@ -63,6 +65,15 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             render_as_batch=True,
+            # PostgreSQL 的 alembic_version 必须和迁移对象落在同一个 schema。
+            # 仅靠 search_path 时，若排在后面的 public 里已有别的 alembic_version，
+            # Alembic 会读到那份版本号并跳过本项目的迁移；因此显式指定当前 schema
+            # （SQLAlchemy 的 default_schema_name 由数据库的 current_schema() 得出）。
+            version_table_schema=(
+                connection.dialect.default_schema_name
+                if connection.dialect.name == "postgresql"
+                else None
+            ),
         )
         with context.begin_transaction():
             context.run_migrations()

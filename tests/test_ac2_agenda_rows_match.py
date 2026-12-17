@@ -103,7 +103,7 @@ def test_demo_parses_static_sample_docx_and_prints_eight_lines(monkeypatch):
     """离线 demo 把仓库里的静态样例 docx 读回来解析，默认打印八行证据；sha256 只在 --now 时追加。"""
     from event_plan_export.demo import main
 
-    # 演示端不读部署环境：清掉可能存在的配置，口径固定为「本地逃生开关放行的 unconfigured」
+    # 演示端不读部署环境：清掉可能存在的旧配置，身份口径固定为显式注入的当前用户桩 ops_2026
     monkeypatch.delenv("APP_EXPORT_OPERATOR_ID", raising=False)
     monkeypatch.delenv("APP_ENV", raising=False)
     buffer = io.StringIO()
@@ -118,8 +118,8 @@ def test_demo_parses_static_sample_docx_and_prints_eight_lines(monkeypatch):
     assert lines[2] == "AC3 未知草稿导出 status=404 审计新增=0"
     assert lines[3].startswith("AC4 物料清单无价格列=True 白名单挡掉字段=12 个")
     assert lines[4] == "PRUNED_FIELDS=12"
-    assert lines[5] == "AUDIT_REMARK=materials_pruned=12 operator_unconfigured=1"
-    assert lines[6] == "OPERATOR_RESOLUTION=fallback_default"
+    assert lines[5] == "AUDIT_REMARK=materials_pruned=12"
+    assert lines[6] == "OPERATOR_RESOLUTION=current_user"
     agenda = demo_current_content()["agenda"]
     materials = demo_current_content()["materials"]
     assert not any(x.startswith("DOCX_SHA256=") for x in lines)
@@ -137,7 +137,7 @@ def test_demo_fixed_now_produces_stable_sha256():
 
     root = Path(__file__).resolve().parents[1]
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    # 子进程也不注入任何 APP_*：demo 的身份解析口径必须是稳定的回落值
+    # 子进程也不注入任何旧操作人 APP_*：demo 的身份口径是显式注入的当前用户桩，不读进程环境
     env.pop("APP_EXPORT_OPERATOR_ID", None)
     env.pop("APP_ENV", None)
 

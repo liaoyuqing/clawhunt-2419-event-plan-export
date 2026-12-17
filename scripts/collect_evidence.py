@@ -244,17 +244,19 @@ def build_ac_states(pytest_output: str, sample: dict, http_log: str) -> list[dic
         },
         {
             "AC": "归因",
-            "状态项": "操作人归因：显式配置记 env；未配置全环境启动即失败，仅本地逃生开关放行 unconfigured",
+            "状态项": "操作人归因：每次请求解析当前用户（create_app(current_user_provider=...) 鉴权工单对接点）；进程不保存固定操作人",
             "期望值": (
-                "任何 APP_ENV 未设 APP_EXPORT_OPERATOR_ID 且未置 APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED -> "
-                "SystemExit(2) 并点名缺失项；置本地逃生开关 -> unconfigured + fallback_default，审计 remark 追加 "
-                "operator_unconfigured=1、响应头 X-Export-Operator-Resolution: fallback_default；显式配置 -> env"
+                "每次请求调用 provider.resolve(request) 一次：返回的 user_id 写入本次导出审计 operator=user_id、"
+                "operator_resolution=current_user、响应头 X-Export-Operator-Id；同进程不同请求的当前用户分别归因；"
+                "provider 未装配/当前用户缺失/非法/旧占位符 -> 401 CURRENT_USER_REQUIRED 且不写审计、不出 operator 头；"
+                "请求头自报 identity 不参与；旧 APP_EXPORT_OPERATOR_ID/ALLOW_UNCONFIGURED 不生效"
             ),
             "实测值": (
                 _demo_line("OPERATOR_RESOLUTION=")
-                + "；tests/test_operator_resolution.py 断言：生产/非生产缺变量 create_app 均 SystemExit(2) 且 stderr 含 "
-                "APP_EXPORT_OPERATOR_ID、逃生开关下落 unconfigured/fallback_default 并写 operator_unconfigured=1、"
-                "显式配置审计 env、非法值（空白/超长/换行）拒绝启动；"
+                + "；tests/test_operator_resolution.py 25 个用例：alice_2026/bob_2026 两次请求 calls=2、审计与响应头各归本次用户；"
+                "X-Test-User 伪造头不参与；provider 抛错 401；空白/超长/换行/../root/unconfigured/fallback_default 均 401 且审计 0 行；"
+                "provider 未装配 503 EXPORT_AUTH_NOT_READY；旧 APP_EXPORT_OPERATOR_ID/ALLOW_UNCONFIGURED 不生效；"
+                "demo 仅显式注入 StubCurrentUserProvider(DEMO_OPERATOR) 作为离线桩、不是默认值；"
                 "审计列 operator_resolution 复用 0008 既有列，无新增迁移"
             ),
             "证据文件": (
@@ -283,7 +285,7 @@ def build_ac_states(pytest_output: str, sample: dict, http_log: str) -> list[dic
         {
             "AC": "安全",
             "状态项": "零密钥：进程环境不需要任何密钥，库里也没有 operators/nonce 表或签名列",
-            "期望值": "应用显式配置操作人即可启动（不设密钥）；未配置且未置本地逃生开关启动即 SystemExit(2)；db 表只有 event_plan_draft / event_plan_export_audit；secret_columns_present=False",
+            "期望值": "不设任何密钥或操作人环境变量即可 create_app；Settings 无操作人字段；db 表只有 event_plan_draft / event_plan_export_audit、无签名列；当前用户由每次请求的 provider 提供；缺当前用户 401 且审计零新增",
             "实测值": (
                 "见 evidence/no-secret-check.log："
                 + "；".join(
@@ -292,12 +294,21 @@ def build_ac_states(pytest_output: str, sample: dict, http_log: str) -> list[dic
                     if line.startswith(
                         (
                             "Settings.from_env()",
-                            "export_operator_id",
+                            "settings_has_operator_id_field",
+                            "settings_has_operator_resolution_field",
                             "db_tables",
                             "operators_table_present",
                             "nonce_table_present",
                             "secret_columns_present",
                             "audit_operators",
+                            "spoof_ignored",
+                            "spoof_bytes_equal_plain",
+                            "X-Export-Operator-Id",
+                            "legacy_operator_env_ignored",
+                            "missing_current_user_status",
+                            "missing_current_user_code",
+                            "missing_current_user_operator_header_present",
+                            "audit_rows_after_missing_current_user",
                             "NO_SECRET_OK",
                         )
                     )
@@ -334,8 +345,8 @@ def build_ac_states(pytest_output: str, sample: dict, http_log: str) -> list[dic
         },
         {
             "AC": "安全",
-            "状态项": "导出默认不需要任何认证头（操作人身份由服务端配置决定）；准入为可选层",
-            "期望值": "准入未启用（auth_mode=disabled）时零自定义头 -> 200；带伪造 identity 头 -> 仍 200 且字节相同；此时不出现 401",
+            "状态项": "导出默认不需要任何认证头（操作人来自每次请求的当前用户 provider）；准入为可选层",
+            "期望值": "准入未启用（auth_mode=disabled）时零自定义头 -> 200，身份由注入的当前用户 provider 提供；带伪造 X-Operator-Id/identity 头 -> 仍 200 且字节相同、操作人不变；只有拿不到当前用户才 401 CURRENT_USER_REQUIRED",
             "实测值": (
                 f"identity_* 实测 200×{identity_200}、401×{http_401}；"
                 f"SIGNATURE_REQUIRED=False={signature_required}（见 http-check.log）"
@@ -347,7 +358,7 @@ def build_ac_states(pytest_output: str, sample: dict, http_log: str) -> list[dic
             "状态项": "请求自带的 identity 头只做格式体检（取值非法 -> 400，不是 401）",
             "期望值": "空值/超长/控制字符 -> 400 INVALID_IDENTITY_HEADER；合法头被忽略，不改变导出者",
             "实测值": (
-                f"header_* 实测 400×{header_400}；审计 operator 恒为服务端配置值（resolution=env/fallback_default）"
+                f"header_* 实测 400×{header_400}；审计 operator 恒为本次请求的当前用户（resolution=current_user），伪造头被忽略"
             ),
             "证据文件": "evidence/http-check.log, tests/test_security_identity_and_input.py",
         },
@@ -382,16 +393,17 @@ def build_ac_states(pytest_output: str, sample: dict, http_log: str) -> list[dic
             "期望值": (
                 "token + 非空令牌 -> 放行；disabled 仅非生产放行；生产 disabled / token 却无令牌 / 模式未装配 -> SystemExit(2)；"
                 "请求带错误 X-Export-Token -> 401 EXPORT_TOKEN_INVALID 且审计表零新增；"
-                "请求期操作人为空 -> 503 EXPORT_AUTH_NOT_READY 且审计表零新增"
+                "启动不读取任何操作人配置；默认 create_app() 身份提供方=request_state；缺当前用户请求 -> 401 CURRENT_USER_REQUIRED 且审计表零新增；"
+                "provider 未装配 -> 503 EXPORT_AUTH_NOT_READY 且审计表零新增"
             ),
             "实测值": (
-                "tests/test_export_auth_ready.py 16 条全绿：token+令牌放行（生产亦然）；disabled 非生产放行；"
+                "tests/test_export_auth_ready.py 全绿：token+令牌放行（生产亦然）；disabled 非生产放行；"
                 "APP_ENV=production/prod/' Production ' 下 disabled SystemExit(2)+stderr 含 APP_EXPORT_TOKEN；"
                 "token 却无令牌 SystemExit(2)；空模式 SystemExit(2)；错误 X-Export-Token -> 401 EXPORT_TOKEN_INVALID/mismatch "
                 "且审计表 0 行（EventPlanExportAudit count 仍为 0）；正确令牌 -> 200 + 审计 1 条 + auth_mode=token；"
-                "任何 APP_ENV 缺操作人且未置逃生开关 -> create_app SystemExit(2)；置开关 -> 200 且审计 remark 带 "
-                "operator_unconfigured=1、响应头 X-Export-Operator-Resolution: fallback_default；请求期 "
-                "app.state.export_operator_id 为空 -> 503 EXPORT_AUTH_NOT_READY 且审计 0 行；"
+                "任何 APP_ENV（含 production/prod）设非法 APP_EXPORT_OPERATOR_ID 仍可 create_app；healthz 无 operator_id；"
+                "模块级 app 用 request_state provider、无固定操作人字段；provider=None -> 503 EXPORT_AUTH_NOT_READY；"
+                "默认 app 缺当前用户请求 -> 401 CURRENT_USER_REQUIRED（healthz 200、非启动失败、非 503）且审计 0 行；"
                 "用例全部用 monkeypatch 隔离 APP_ENV，互不污染；evidence/export-auth-mode.log 末行 "
                 "'" + _evidence_result_line("export-auth-mode.log") + "'"
             ),
@@ -588,10 +600,10 @@ def main() -> int:
     lines.append(f"# make_sample_exit_code = {sample_exit}")
     security_cases = output.count("test_security_identity_and_input.py::")
     lines.append(f"# pytest_security_cases = {security_cases}")
-    lines.append("# 身份口径：操作人只来自服务端配置 APP_EXPORT_OPERATOR_ID；未配置时所有 APP_ENV 启动即 SystemExit(2)，仅本地 demo/测试可通过 APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED=1 显式放行 unconfigured（审计 remark 带 operator_unconfigured=1），请求头不参与身份判定")
+    lines.append("# 身份口径：操作人只来自每次请求的当前用户（create_app(current_user_provider=...) 鉴权工单对接点；默认读 request.state.current_user）；拿不到/非法/占位符 -> 401 CURRENT_USER_REQUIRED 且不写审计；无进程固定值、无默认操作人、无回落，请求头不参与身份判定")
     lines.append("# 准入口径：APP_EXPORT_TOKEN 可选（默认关闭）；启用后导出要求出示该令牌（首选 X-Export-Token: <令牌>，网关只透传 Authorization 时用 Bearer <令牌>，两条通道等价且专用头优先），hmac.compare_digest 常量时间比较，失败 401 EXPORT_TOKEN_INVALID 且不写审计；生产缺令牌启动即 SystemExit(2)")
     lines.append("# 准入模式：auth_mode 列只记 token / disabled，令牌值不入库、不落日志、不进响应头；disabled 时响应头 X-Export-Auth-Mode 明示放行")
-    lines.append("# 归因口径：operator_resolution 记 env（显式配置）/ fallback_default（仅本地逃生开关放行 unconfigured）；未配置且未置开关时启动即 SystemExit(2)")
+    lines.append("# 归因口径：operator_resolution 恒为 current_user（每次请求解析的当前用户）；demo/测试显式注入桩 provider，生产由鉴权工单中间件写入 request.state.current_user")
     lines.append("# 请求自带的 identity 头只做格式体检：空值/超长/控制字符 -> 400 INVALID_IDENTITY_HEADER（不是 401）")
     identity = parse_identity(http_log)
     lines.append(
@@ -608,7 +620,7 @@ def main() -> int:
     lines.append(f"# no_secret_check_exit_code = {no_secret_exit}")
     lines.append(f"# no_price_words_check_exit_code = {no_price_exit}")
     lines.append(f"# table_rows_check_exit_code = {table_rows_exit}")
-    lines.append("# 归因口径 = " + _demo_line("OPERATOR_RESOLUTION=") + "（demo 不设 APP_EXPORT_OPERATOR_ID，显式打开本地逃生开关；服务化部署未配置启动即拒绝）")
+    lines.append("# 归因口径 = " + _demo_line("OPERATOR_RESOLUTION=") + "（demo 显式注入 StubCurrentUserProvider(DEMO_OPERATOR)；不是默认值，不读环境变量）")
     lines.append(f"# pipeline_check_exit_code = {pipeline_exit}")
     lines.append(f"# determinism_check_exit_code = {determinism_exit}")
     lines.append(f"# normalization_modes_check_exit_code = {normalization_exit}")
@@ -654,18 +666,14 @@ def write_proof004() -> int:
     """跑离线演示入口，把真实 stdout/stderr/退出码写进 evidence/proof004.json。"""
     env = {k: v for k, v in os.environ.items() if not k.startswith("APP_")}
     env["PYTHONIOENCODING"] = "utf-8"
-    # 发布自检现在与 create_app 共用同一道启动闸门：任何 APP_ENV 未配置操作人都非 0 退出。
-    # 这条证据要证明「零密钥、零配置也能跑起来」，所以只对 preflight 这一条显式打开本地
-    # 逃生开关（服务化部署禁止设置它）；demo 自己不依赖环境变量（demo.py 内 setdefault）。
-    preflight_env = dict(env)
-    preflight_env["APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED"] = "1"
+    # 发布自检与 create_app 共用准入闸门：非生产无令牌放行；不再需要任何操作人环境变量或逃生开关。
     transcripts = []
     exit_codes = []
     for name, cmd in DEMO_COMMANDS:
         proc = subprocess.run(
             cmd, cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8",
             errors="replace",
-            env=preflight_env if name == "preflight_no_secret" else env,
+            env=env,
             timeout=600,
         )
         exit_codes.append({"name": name, "exit_code": proc.returncode})
@@ -688,13 +696,12 @@ def write_proof004() -> int:
         "network_required": False,
         "listens_on_port": False,
         "env_requires_secret": False,
-        "env_vars_passed": "APP_* 全部剔除，只剩系统变量；preflight 一条额外显式置 APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED=1（本地逃生开关，服务化部署禁止）",
+        "env_vars_passed": "APP_* 全部剔除，只剩系统变量；两个入口都不需要任何操作人/密钥配置（demo 显式注入当前用户桩，preflight 只查可选准入）",
         "python": sys.version.split()[0],
         "offline_commands": [
             "# 进程内 TestClient + 内存 SQLite（需 requirements.txt，不联网、不开端口、不需要 uvicorn）",
             "python -m event_plan_export.demo",
-            "# 发布前部署自检：任何 APP_ENV 缺 APP_EXPORT_OPERATOR_ID 或取值非法 -> 非 0 退出",
-            "# （下面这条显式打开本地逃生开关 APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED=1，仅用于零密钥取证）",
+            "# 发布前部署自检：生产缺/非法 APP_EXPORT_TOKEN -> 非 0 退出；不再读取任何操作人环境变量",
             "python -m tools.preflight_deploy",
         ],
         "demo_transcript": transcripts,
@@ -725,13 +732,14 @@ CHAPTER_MAP = [
 
 #: 正文代码段 = 仓库里的一段连续行区间（起止行号 + 原文），正文围栏写成 ```python 相对路径:起-止
 VERBATIM_SLICES = {
-    "config.read_export_operator_id": ("event_plan_export/config.py", 40, 52),
-    "config.resolve_export_auth": ("event_plan_export/config.py", 173, 194),
+    "current_user.identity_contract": ("event_plan_export/current_user.py", 28, 44),
+    "current_user.request_state_provider": ("event_plan_export/current_user.py", 92, 113),
+    "config.resolve_export_auth": ("event_plan_export/config.py", 81, 102),
     "security.client_scope_of": ("event_plan_export/security.py", 180, 196),
     "security.bearer_and_verify_token": ("event_plan_export/security.py", 116, 175),
     "export_docx.whitelist_and_material_rows": ("event_plan_export/services/export_docx.py", 530, 558),
     "export_docx.content_disposition": ("event_plan_export/services/export_docx.py", 483, 503),
-    "export_service.export_status_gate": ("event_plan_export/services/export_service.py", 87, 118),
+    "export_service.identity_gate": ("event_plan_export/services/export_service.py", 104, 122),
 }
 
 

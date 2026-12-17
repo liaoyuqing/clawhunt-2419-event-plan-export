@@ -1,14 +1,20 @@
 {
-  "config.read_export_operator_id": {
-    "file": "event_plan_export/config.py",
-    "first_line": 40,
-    "last_line": 52,
-    "text": "def read_export_operator_id() -> str:\n    \"\"\"读取服务端操作人；未设置时返回 unconfigured（能否启动由启动闸门决定），非法取值启动即失败。\n\n    这里没有任何密钥：身份是部署方在服务端选定的一个 ID，不需要调用方证明。\n    \"\"\"\n    raw = (os.environ.get(EXPORT_OPERATOR_ID_ENV) or \"\").strip()\n    if not raw:\n        return DEFAULT_EXPORT_OPERATOR_ID\n    if not _OPERATOR_ID_RE.fullmatch(raw):\n        raise SystemExit(\n            \"APP_EXPORT_OPERATOR_ID 取值非法：\" + raw + \"（只允许字母数字与 _.-，长度 1-64）\"\n        )\n    return raw"
+  "current_user.identity_contract": {
+    "file": "event_plan_export/current_user.py",
+    "first_line": 28,
+    "last_line": 44,
+    "text": "#: 审计 operator 列（String(64)）接受的 user_id 形态：1-64 位，字母数字开头，只含字母数字与 _.-\nUSER_ID_PATTERN = r\"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$\"\n_USER_ID_RE = re.compile(USER_ID_PATTERN)\n#: 旧版占位符不得再充当操作人：即使某人把它塞进当前用户上下文也拒绝（不伪装成某员工）\nRESERVED_PLACEHOLDER_USER_IDS = frozenset({\"unconfigured\", \"fallback_default\"})\n\n#: 审计 operator_resolution / 响应头 X-Export-Operator-Resolution 的唯一取值：\n#: 身份来自本次请求的当前用户（不是进程配置、不是请求里自报的 identity 头）。\nOPERATOR_RESOLUTION_CURRENT_USER = \"current_user\"\n\n#: 取不到当前用户时返回给调用方的业务码（HTTP 401）。\nCURRENT_USER_REQUIRED_CODE = \"CURRENT_USER_REQUIRED\"\n\n#: 本地联调桩的显式开关（仅非生产、仅 python -m event_plan_export）。\nAUTH_STUB_ENV = \"APP_AUTH_STUB\"\n#: 本地联调桩模拟「鉴权工单确认的当前用户」所用的请求头。\nDEMO_USER_HEADER = \"X-Demo-User-Id\""
+  },
+  "current_user.request_state_provider": {
+    "file": "event_plan_export/current_user.py",
+    "first_line": 92,
+    "last_line": 113,
+    "text": "@runtime_checkable\nclass CurrentUserProvider(Protocol):\n    \"\"\"当前用户提供方对接协议：每次请求调用一次 resolve(request)。\"\"\"\n\n    name: str\n\n    def resolve(self, request: Any) -> CurrentUser | None: ...\n\n\nclass RequestStateCurrentUserProvider:\n    \"\"\"默认适配器：读取服务端鉴权中间件写在 request.state.current_user 的当前用户。\n\n    对接方式（鉴权工单）：在验票通过后执行\n        request.state.current_user = CurrentUser(user_id=claims[\"sub\"])\n    或在 app.add_middleware(...) 里做同样的事；未写入时返回 None -> 401。\n    \"\"\"\n\n    name = \"request_state\"\n\n    def resolve(self, request: Any) -> CurrentUser | None:\n        state = getattr(request, \"state\", None)\n        return coerce_current_user(getattr(state, \"current_user\", None))"
   },
   "config.resolve_export_auth": {
     "file": "event_plan_export/config.py",
-    "first_line": 173,
-    "last_line": 194,
+    "first_line": 81,
+    "last_line": 102,
     "text": "def resolve_export_auth() -> tuple[str, str]:\n    \"\"\"解析导出准入配置，返回 (令牌, auth_mode)；令牌只留在进程内存里。\n\n    auth_mode 只有两种取值：\n      - token    —— 配置了 APP_EXPORT_TOKEN：导出必须出示匹配的令牌（X-Export-Token 或 Bearer）；\n      - disabled —— 非生产且未配置：放行，响应头 X-Export-Auth-Mode 明示为 disabled。\n\n    生产环境（APP_ENV=production）未配置令牌直接 SystemExit(2)：生产不允许「谁拿到\n    draft_id 谁就能导出并写审计」的裸接口；缺失项明文打印到 stderr，便于部署自检定位。\n    \"\"\"\n    token = read_export_token()\n    if token:\n        return token, AUTH_MODE_TOKEN\n    if is_production():\n        print(\n            \"启动失败：生产环境（APP_ENV=production）必须显式设置 \"\n            + EXPORT_TOKEN_ENV\n            + \"，否则任何拿到 draft_id 的调用方都能触发导出并写审计\",\n            file=sys.stderr,\n        )\n        raise SystemExit(2)\n    return \"\", AUTH_MODE_DISABLED"
   },
   "security.client_scope_of": {
@@ -35,10 +41,10 @@
     "last_line": 503,
     "text": "def content_disposition(ascii_name: str, file_name: str) -> str:\n    \"\"\"Content-Disposition：filename 只放 ASCII 兜底名，中文规范名走 RFC 5987 的 filename*。\n\n    HTTP 头值按 RFC 7230 是 ASCII（历史约定 ISO-8859-1），直接把中文写进 filename 参数\n    会在不少客户端/代理上被截断或乱码，因此：\n      - filename=\"event-plan-yyyyMMdd.docx\" —— 纯 ASCII，老客户端也能落地一个可用的 .docx；\n      - filename*=UTF-8''<百分号编码> —— 题面要求的中文规范名\n        （活动方案_{标题}_{yyyyMMdd}.docx），现代浏览器/curl 解码后优先取它。\n    规范名在编码前再按同一字符白名单清洗一遍；拼头前断言整串无控制/格式字符。\n    \"\"\"\n    fallback = re.sub(r\"[^0-9A-Za-z._-]\", \"_\", ascii_name or \"\").strip(\"._-\") or \"event-plan.docx\"\n    canonical = \"\".join(\n        char if _filename_char_allowed(char) else \"_\" for char in str(file_name or \"\")\n    ).strip(\"._- \")\n    if not canonical:\n        canonical = \"event-plan.docx\"\n    header = (\n        f\"attachment; filename=\\\"{fallback}\\\"; filename*=UTF-8''{quote(canonical, safe='')}\"\n    )\n    _assert_header_safe(header)\n    return header"
   },
-  "export_service.export_status_gate": {
+  "export_service.identity_gate": {
     "file": "event_plan_export/services/export_service.py",
-    "first_line": 87,
-    "last_line": 118,
-    "text": "    def export(\n        self,\n        draft_id: uuid.UUID,\n        operator: str,\n        operator_resolution: str = \"env\",\n        client_scope: str = \"unset\",\n        auth_mode: str = AUTH_MODE_DISABLED,\n    ) -> ExportResult:\n        \"\"\"执行一次导出；draft_id 是路由层校验过的 UUID 主键。\n\n        auth_mode 由路由层在准入校验通过后传入（token / disabled），用例层只落库不判定：\n        令牌值与校验过程都不进这一层，因此用例层日志与审计里永远不可能出现令牌。\n        \"\"\"\n        # 显式断言：用例层只接收已分类好的来源类别字符串，不在导出过程中再碰 request\n        if client_scope not in CLIENT_SCOPES:\n            raise ValueError(\n                f\"client_scope must be one of {CLIENT_SCOPES}, got {client_scope!r}\"\n            )\n        if auth_mode not in AUTH_MODES:\n            raise ValueError(\n                f\"auth_mode must be one of {AUTH_MODES}, got {auth_mode!r}\"\n            )\n        with self._session_factory() as session:\n            draft = _resolve_draft(session, draft_id)\n            if draft is None or draft.deleted_at is not None:\n                raise DraftNotFoundError(str(draft_id))\n            draft_uuid = draft.id\n\n            state = self._review_client.get_review_state(draft_uuid)\n            status = state.status if state is not None else draft.review_status\n            if status != REVIEW_STATUS_EFFECTIVE:\n                raise DraftNotEffectiveError(status)"
+    "first_line": 104,
+    "last_line": 122,
+    "text": "        # 身份 fail-closed：没有当前用户就不写审计，也不接受任何进程级固定值\n        if not is_valid_user_id(operator):\n            raise ValueError(\n                \"operator must be the current authenticated user_id \"\n                \"(1-64 chars: letters, digits, _.-), got %r\" % (operator,)\n            )\n        if operator_resolution != OPERATOR_RESOLUTION_CURRENT_USER:\n            raise ValueError(\n                f\"operator_resolution must be {OPERATOR_RESOLUTION_CURRENT_USER!r}, got {operator_resolution!r}\"\n            )\n        # 显式断言：用例层只接收已分类好的来源类别字符串，不在导出过程中再碰 request\n        if client_scope not in CLIENT_SCOPES:\n            raise ValueError(\n                f\"client_scope must be one of {CLIENT_SCOPES}, got {client_scope!r}\"\n            )\n        if auth_mode not in AUTH_MODES:\n            raise ValueError(\n                f\"auth_mode must be one of {AUTH_MODES}, got {auth_mode!r}\"\n            )"
   }
 }

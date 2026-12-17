@@ -1,19 +1,19 @@
-"""pytest 夹具：内存 SQLite + 虚构草稿数据。
+"""pytest 夹具：隔离测试库 + 虚构草稿数据。
 
-每个测试用独立内存库，互不干扰；不使用任何真实数据、不需要任何密钥。
+数据库切换（返修第 1 轮）：
+  - 未设置 TEST_DATABASE_URL：每个测试用独立内存 SQLite（原口径不变）；
+  - 设置 TEST_DATABASE_URL（postgresql+psycopg://...）：每个测试在 PG16 上建独立 schema
+    （tests/pg_isolation.py），跑完 DROP SCHEMA ... CASCADE，互不干扰。
 
-身份口径（题面口径）：导出接口的操作人身份**由服务端配置决定**（app.state.export_operator_id，
-来源是环境变量 APP_EXPORT_OPERATOR_ID；未配置时默认启动即失败，测试进程显式打开本地逃生开关）。
-请求不携带任何签名头，带上 identity 头也不参与判定；因此这里没有任何签名夹具。
+身份口径：审计 operator 是**每次请求的当前用户**。测试显式注入 StubCurrentUserProvider
+（模拟鉴权工单已确认的用户，默认 DEMO_OPERATOR），每个请求都调用一次 resolve；
+请求不携带任何签名头，带上 identity 头也不参与判定。
 """
 from __future__ import annotations
 
 import os
 import uuid
 
-# 测试进程专用：在 import event_plan_export.main（模块级 create_app）之前显式放行 unconfigured。
-# 需要验证「未置开关即启动失败」的用例会用 monkeypatch.delenv 撤掉它。
-os.environ.setdefault("APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED", "1")
 from datetime import datetime, timezone
 
 import pytest
@@ -21,7 +21,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from event_plan_export.config import Settings
-from event_plan_export.db import Base, make_engine, make_session_factory
+from event_plan_export.current_user import StubCurrentUserProvider
+from event_plan_export.db import make_session_factory
 from event_plan_export.demo_seed import (
     DEMO_EFFECTIVE_AT,
     DEMO_OPERATOR,
@@ -34,6 +35,7 @@ from event_plan_export.gateway.review_queue import LocalMirrorReviewQueueClient
 from event_plan_export.main import create_app
 from event_plan_export.models import EventPlanDraft, EventPlanExportAudit
 from event_plan_export.services.export_service import EventPlanExportService
+from tests.pg_isolation import isolated_engine
 
 
 def export_path(draft_id) -> str:
@@ -41,7 +43,7 @@ def export_path(draft_id) -> str:
 
 
 def export_get(client, draft_id, **kwargs):
-    """无任何自定义头的导出请求（题面口径：身份来自服务端配置）。"""
+    """无任何自定义头的导出请求（身份来自每次请求的当前用户提供方）。"""
     return client.get(export_path(draft_id), **kwargs)
 
 
@@ -83,23 +85,33 @@ CASE_GROUPS = {
 
 
 def make_app(
-    database_url: str, template_path: str = "", export_auth_token: str = ""
+    database_url: str,
+    template_path: str = "",
+    export_auth_token: str = "",
+    current_user_provider=None,
+    current_user_id: str | None = DEMO_OPERATOR,
 ) -> FastAPI:
-    """构造应用（取证脚本用；身份只来自服务端配置，进程环境里没有任何密钥）。
+    """构造应用（测试/取证脚本用；进程环境里没有任何操作人配置或密钥）。
 
     export_auth_token 为空 => 准入未启用（auth_mode=disabled，仅在非生产允许）；
     给定令牌 => auth_mode=token，导出必须带 Authorization: Bearer <token>。
+    current_user_provider 缺省为显式注入的 StubCurrentUserProvider(current_user_id)
+    （模拟鉴权工单已确认的当前用户）；传 current_user_id=None 可模拟「拿不到当前用户」。
     """
     settings = Settings(
         database_url=database_url,
         export_timezone="Asia/Shanghai",
         auto_create_tables=False,
         template_path=template_path,
-        export_operator_id=DEMO_OPERATOR,
         export_auth_token=export_auth_token,
         export_auth_mode="token" if export_auth_token else "disabled",
     )
-    return create_app(settings)
+    provider = (
+        current_user_provider
+        if current_user_provider is not None
+        else StubCurrentUserProvider(current_user_id)
+    )
+    return create_app(settings, current_user_provider=provider)
 
 
 def wire_app(app: FastAPI, session_factory, template_path: str | None = None) -> FastAPI:
@@ -116,10 +128,9 @@ def wire_app(app: FastAPI, session_factory, template_path: str | None = None) ->
 
 @pytest.fixture()
 def engine():
-    eng = make_engine("sqlite+pysqlite:///:memory:")
-    Base.metadata.create_all(bind=eng)
-    yield eng
-    eng.dispose()
+    """隔离测试引擎：默认内存 SQLite；设置 TEST_DATABASE_URL 时是 PG16 独立 schema。"""
+    with isolated_engine() as (eng, _scope):
+        yield eng
 
 
 @pytest.fixture()
@@ -129,7 +140,7 @@ def session_factory(engine):
 
 @pytest.fixture()
 def client(session_factory):
-    """测试客户端：数据库指向内存 SQLite，身份来自服务端配置（不发任何认证头）。
+    """测试客户端：隔离测试库 + 显式注入的当前用户桩（不发任何认证头）。
 
     准入未启用（auth_mode=disabled）：这是非生产默认口径，题面要求的正常导出路径。
     """

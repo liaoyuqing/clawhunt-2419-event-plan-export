@@ -1,0 +1,17 @@
+PG16_TARGET = postgres@dazi_test16 via loopback tunnel (password redacted; loaded at runtime from skill reference)
+bringing up nodes...
+bringing up nodes...
+
+........................................................................ [ 28%]
+........................................................................ [ 56%]
+........................................................................ [ 85%]
+.....................................                                    [100%]
+============================== warnings summary ===============================
+tests/test_ac3_no_price_columns.py::test_nested_dict_in_agenda_does_not_leak_price_key
+  <venv>\Lib\site-packages\pydantic\main.py:426: UserWarning: Pydantic serializer warnings:
+    Expected `str` but got `dict` with value `{'note': '分组讨论', ...1200, 'unit_price': 800}` - serialized value may not be as expected
+    return self.__pydantic_serializer__.to_python(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+253 passed, 1 warning in 292.52s (0:04:52)
+PG16_PYTEST_EXIT = 0

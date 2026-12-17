@@ -24,10 +24,18 @@ def make_engine(database_url: str) -> Engine:
     「只读渲染 + 一次 INSERT」，真正的互斥交给数据库（SQLite 的写锁 / PG 的行级
     MVCC），代码里不加行锁也不做判重。
     """
+    # database_url 可以是 str，也可以是带口令的 SQLAlchemy URL 对象（测试隔离脚手架传入）。
+    # 对不同时，URL 对象绝不能先 str()（会掩盖口令、导致连接失败），直接交给 create_engine。
+    if isinstance(database_url, str):
+        drivername = database_url.split(":", 1)[0]
+        is_memory = ":memory:" in database_url
+    else:
+        drivername = database_url.drivername
+        is_memory = database_url.database == ":memory:"
     kwargs: dict = {"future": True}
-    if database_url.startswith("sqlite"):
+    if drivername.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
-        if ":memory:" in database_url:
+        if is_memory:
             kwargs["poolclass"] = StaticPool
     return create_engine(database_url, **kwargs)
 

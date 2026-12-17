@@ -38,8 +38,8 @@ def test_audit_record_fields(session_factory, export_service, audit_rows):
     assert row.file_name.startswith("活动方案_")
     assert row.file_name.endswith(".docx")
     assert row.source_channel == "internal_download"
-    # 身份来源记 env：服务端显式配置的操作人（不是请求自报，也不是回落值）
-    assert row.operator_resolution == "env"
+    # 身份来源记 current_user：默认参数即调用方传入的当前用户（不是请求自报，也不是回落值）
+    assert row.operator_resolution == "current_user"
 
 
 def test_audit_records_only_for_effective_draft(session_factory, export_service, audit_rows):
@@ -65,21 +65,21 @@ def test_audit_row_is_persisted_in_table(session_factory, export_service):
 
 
 def test_http_export_also_writes_audit(session_factory, client, audit_rows):
-    """HTTP 导出（不带任何认证头）也写审计，operator 取服务端配置值。"""
+    """HTTP 导出（不带任何认证头）也写审计，operator 取本次请求的当前用户（测试注入桩）。"""
     draft = make_draft(session_factory, review_status="effective")
     response = export_get(client, draft.id)
     assert response.status_code == 200
     rows = audit_rows()
     assert len(rows) == 1
     assert rows[0].operator == DEMO_OPERATOR
-    assert rows[0].operator_resolution == "env"
+    assert rows[0].operator_resolution == "current_user"
     assert rows[0].draft_id == draft.id
 
 
 def test_same_operator_repeat_export_keeps_two_audit_rows(session_factory, client, audit_rows):
     """同一运营对同一草稿连续导出两次：HTTP 两次 200、审计 2 条、id 不同。
 
-    身份来自服务端配置，两次导出的 operator 相同；审计表不设唯一约束，
+    同一当前用户连续两次请求，两次导出的 operator 相同；审计表不设唯一约束，
     因此两次都必须各记一条（这是 AC4「每次导出 +1」的边界，不能被唯一约束挡住）。
     """
     draft = make_draft(session_factory, review_status="effective")

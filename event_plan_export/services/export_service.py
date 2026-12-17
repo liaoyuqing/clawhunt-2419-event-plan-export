@@ -23,8 +23,8 @@ from ..schemas import EventPlanContent
 from ..config import (
     AUTH_MODES,
     AUTH_MODE_DISABLED,
-    OPERATOR_RESOLUTION_FALLBACK,
 )
+from ..current_user import OPERATOR_RESOLUTION_CURRENT_USER, is_valid_user_id
 from ..security import CLIENT_SCOPES
 from .export_docx import RenderedDocument, render_event_plan_docx
 
@@ -58,8 +58,10 @@ class ExportResult:
     effective_at: datetime | None
     #: 物料行被固定列元组丢掉的键个数（只留聚合计数，键名不落库、不进日志）
     materials_pruned: int = 0
-    #: 身份来源（env = 显式配置；fallback_default = 仅本地逃生开关放行 unconfigured）
-    operator_resolution: str = "env"
+    #: 本次请求的当前用户（与审计 operator 同值；由路由按请求从鉴权工单接口取得）
+    operator: str = ""
+    #: 身份来源：current_user（每次请求的当前用户）
+    operator_resolution: str = OPERATOR_RESOLUTION_CURRENT_USER
     #: 准入模式（token = 请求带过匹配令牌；disabled = 部署未启用准入的放行模式）
     auth_mode: str = AUTH_MODE_DISABLED
 
@@ -88,15 +90,27 @@ class EventPlanExportService:
         self,
         draft_id: uuid.UUID,
         operator: str,
-        operator_resolution: str = "env",
+        operator_resolution: str = OPERATOR_RESOLUTION_CURRENT_USER,
         client_scope: str = "unset",
         auth_mode: str = AUTH_MODE_DISABLED,
     ) -> ExportResult:
         """执行一次导出；draft_id 是路由层校验过的 UUID 主键。
 
+        operator 必须是本次请求的当前用户 user_id（路由在请求期解析后传入，并写审计）；
+        用例层再次校验非空与形态，空值、unconfigured 或其它固定占位符在读写前即被拒绝。
         auth_mode 由路由层在准入校验通过后传入（token / disabled），用例层只落库不判定：
         令牌值与校验过程都不进这一层，因此用例层日志与审计里永远不可能出现令牌。
         """
+        # 身份 fail-closed：没有当前用户就不写审计，也不接受任何进程级固定值
+        if not is_valid_user_id(operator):
+            raise ValueError(
+                "operator must be the current authenticated user_id "
+                "(1-64 chars: letters, digits, _.-), got %r" % (operator,)
+            )
+        if operator_resolution != OPERATOR_RESOLUTION_CURRENT_USER:
+            raise ValueError(
+                f"operator_resolution must be {OPERATOR_RESOLUTION_CURRENT_USER!r}, got {operator_resolution!r}"
+            )
         # 显式断言：用例层只接收已分类好的来源类别字符串，不在导出过程中再碰 request
         if client_scope not in CLIENT_SCOPES:
             raise ValueError(
@@ -133,11 +147,9 @@ class EventPlanExportService:
                 exported_at=exported_at,
             )
 
-            # 审计口径：物料丢弃计数之外，只有「逃生开关放行的未配置身份」会多一个标记。
-            # 不允许静默回落：带 operator_unconfigured=1 的审计行一定能被筛选出来复核。
+            # 审计口径：remark 只有物料丢弃聚合计数（数字），不含键名/键值；
+            # 身份统一走 operator / operator_resolution（current_user）两列。
             remark = f"materials_pruned={rendered.materials_pruned}"
-            if operator_resolution == OPERATOR_RESOLUTION_FALLBACK:
-                remark += " operator_unconfigured=1"
 
             audit = EventPlanExportAudit(
                 draft_id=draft.id,
@@ -149,7 +161,7 @@ class EventPlanExportService:
                 source_channel="internal_download",
                 # 物料行被固定列元组丢弃的键个数（只有数字，不写键名/值/原 JSON 片段）
                 remark=remark,
-                # 身份来源（env / fallback_default），供复核确认归属方式
+                # 身份来源（current_user）：operator 列是本次请求的当前用户 user_id
                 operator_resolution=operator_resolution,
                 # 只记来源类别（loopback/remote/unset），不落 IP 地址
                 client_scope=client_scope,
@@ -170,6 +182,7 @@ class EventPlanExportService:
             draft_id=draft_uuid,
             effective_at=_aware(effective_at) if effective_at is not None else None,
             materials_pruned=rendered.materials_pruned,
+            operator=operator,
             operator_resolution=operator_resolution,
             auth_mode=auth_mode,
         )

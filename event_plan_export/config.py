@@ -1,18 +1,17 @@
 """集中读取环境变量配置。
 
-身份口径：操作人身份**只由服务端决定**——审计与响应头里的 operator_id 取自
-APP_EXPORT_OPERATOR_ID（**任何 APP_ENV 都必须显式配置**；未配置时 create_app 启动即
-SystemExit(2)，唯一例外是本地 demo/测试显式置 APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED=1，
-此时以 unconfigured 运行、审计 remark 带 operator_unconfigured=1；表示「未配置」，
-不是某个具体人），请求头里任何 identity 头都不参与判定；
-导出接口不需要签名头，缺头/带头都不会因为「没签名」而 401。
+身份口径：审计与响应头里的操作人 operator 是**每次请求的当前用户**，由鉴权工单
+（鉴权中间件 / 会话）提供：create_app(current_user_provider=...) 或默认适配器读取
+服务端写入的 request.state.current_user（对接点见 event_plan_export/current_user.py
+与 README「当前用户对接点」）。本模块**不读取任何 operator 环境变量**，也没有默认
+操作人或 unconfigured/fallback 回落：拿不到当前用户时路由返回 401
+CURRENT_USER_REQUIRED，且不写审计。请求头里任何 identity 头都不参与判定。
 
 访问控制口径（可选，最小实现）：APP_EXPORT_TOKEN 设置后，导出请求必须出示该令牌
 （首选专用头 X-Export-Token: <token>，网关只透传 Authorization 时用 Bearer <token>），
-服务端用常量时间比较校验；令牌只表示「有准入」，
-不表示「是谁」——操作人仍然只由 APP_EXPORT_OPERATOR_ID 决定，两者在审计里分开记
-（auth_mode=token / disabled）。生产环境未设置令牌时启动即 SystemExit(2)（fail-closed）；
-非生产未设置时放行并记 auth_mode=disabled。令牌不入库、不落日志、不进响应头。
+服务端用常量时间比较校验；令牌只表示「有准入」，不表示「是谁」。生产环境未设置
+令牌时启动即 SystemExit(2)（fail-closed）；非生产未设置时放行并记 auth_mode=disabled。
+令牌不入库、不落日志、不进响应头。
 
 约定：配置只从环境变量读取，代码、测试与文档里不出现任何真实口令。
 """
@@ -23,13 +22,9 @@ import re
 import sys
 from dataclasses import dataclass
 
-#: 服务端操作人：审计 operator_id 与 X-Export-Operator-Id 都用它。
-EXPORT_OPERATOR_ID_ENV = "APP_EXPORT_OPERATOR_ID"
-#: 未配置（且显式置本地逃生开关）时的回落值：显式表示「未配置」，不伪造某个具体运营身份。
-UNCONFIGURED_OPERATOR_ID = "unconfigured"
-DEFAULT_EXPORT_OPERATOR_ID = UNCONFIGURED_OPERATOR_ID
-#: 宽松但闭合的运营 ID 形态（只影响配置取值，不参与请求头判定）。
-_OPERATOR_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+#: 部署环境标记：production/prod 视为生产部署。
+DEPLOY_ENV_ENV = "APP_ENV"
+PRODUCTION_ENV_VALUES = ("production", "prod")
 
 
 def _env(name: str, default: str) -> str:
@@ -37,100 +32,13 @@ def _env(name: str, default: str) -> str:
     return value if value not in (None, "") else default
 
 
-def read_export_operator_id() -> str:
-    """读取服务端操作人；未设置时返回 unconfigured（能否启动由启动闸门决定），非法取值启动即失败。
-
-    这里没有任何密钥：身份是部署方在服务端选定的一个 ID，不需要调用方证明。
-    """
-    raw = (os.environ.get(EXPORT_OPERATOR_ID_ENV) or "").strip()
-    if not raw:
-        return DEFAULT_EXPORT_OPERATOR_ID
-    if not _OPERATOR_ID_RE.fullmatch(raw):
-        raise SystemExit(
-            "APP_EXPORT_OPERATOR_ID 取值非法：" + raw + "（只允许字母数字与 _.-，长度 1-64）"
-        )
-    return raw
-
-
-#: 部署环境标记：production/prod 视为生产部署。
-DEPLOY_ENV_ENV = "APP_ENV"
-PRODUCTION_ENV_VALUES = ("production", "prod")
-#: operator_resolution 的两个取值：显式配置 / 未配置（仅本地冒烟逃生开关放行）。
-OPERATOR_RESOLUTION_ENV = "env"
-OPERATOR_RESOLUTION_FALLBACK = "fallback_default"
-#: 本地演示/测试专用逃生开关：仅当它显式为 1 时，才允许以 unconfigured 启动。
-#: 服务化部署禁止设置：没有它就必须显式配置 APP_EXPORT_OPERATOR_ID，启动期 fail-fast。
-EXPORT_OPERATOR_ALLOW_UNCONFIGURED_ENV = "APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED"
-
-
-def allow_unconfigured_operator() -> bool:
-    """逃生开关是否显式置位（只认 1/true/yes/on，大小写与首尾空白不敏感）。"""
-    value = (os.environ.get(EXPORT_OPERATOR_ALLOW_UNCONFIGURED_ENV) or "").strip().lower()
-    return value in ("1", "true", "yes", "on")
-
-
 def is_production() -> bool:
     """APP_ENV 是否表示生产部署（大小写与首尾空白不敏感）。"""
     return (os.environ.get(DEPLOY_ENV_ENV) or "").strip().lower() in PRODUCTION_ENV_VALUES
 
 
-def resolve_export_operator() -> tuple[str, str]:
-    """解析服务端操作人，返回 (操作人 ID, 解析来源)。
-
-    来源只有两种：
-      - env              —— 显式配置了 APP_EXPORT_OPERATOR_ID；
-      - fallback_default —— 未配置，返回 unconfigured（仅逃生开关放行时才会真的启动）。
-
-    这里只是**取值**，不负责启动闸门：是否允许 unconfigured 由 create_app() 调用的
-    assert_export_operator_ready() 决定，所有 APP_ENV 一视同仁。这样 Settings.from_env()
-    仍可离线构造（自检/演示可观察解析结果），而任何进程要进入服务态都必须过启动期复核。
-    """
-    if (os.environ.get(EXPORT_OPERATOR_ID_ENV) or "").strip():
-        return read_export_operator_id(), OPERATOR_RESOLUTION_ENV
-    return DEFAULT_EXPORT_OPERATOR_ID, OPERATOR_RESOLUTION_FALLBACK
-
-
-def assert_export_operator_ready(operator_id: str, resolution: str) -> None:
-    """启动期复核操作人配置：所有 APP_ENV 默认 fail-fast，只留一个显式逃生开关。
-
-    规则（生产/非生产一致，没有隐式回落路径）：
-      - 显式配置（resolution=env）且 operator 非空、非 unconfigured -> 放行；
-      - 未配置 + APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED=1（仅本地 demo/测试）
-        -> 放行 unconfigured，resolution 必须是 fallback_default，审计行会带
-        operator_unconfigured=1 以便与真实身份区分；
-      - 其余一律 SystemExit(2)。
-
-    与 assert_export_auth_ready 同属启动期闸门：**请求处理路径里没有任何 SystemExit**。
-    覆盖「直接构造 Settings(...) 绕过 from_env()」的路径（离线 demo 与测试走这个口子）。
-    """
-    if resolution == OPERATOR_RESOLUTION_ENV and operator_id not in (
-        "",
-        UNCONFIGURED_OPERATOR_ID,
-    ):
-        return
-    if (
-        resolution == OPERATOR_RESOLUTION_FALLBACK
-        and operator_id in ("", UNCONFIGURED_OPERATOR_ID)
-        and allow_unconfigured_operator()
-    ):
-        return
-    print(
-        "启动失败：必须显式设置 "
-        + EXPORT_OPERATOR_ID_ENV
-        + "（当前 operator_id="
-        + str(operator_id or "<unset>")
-        + ", resolution="
-        + str(resolution or "<unset>")
-        + "）。本地 demo/测试可设 "
-        + EXPORT_OPERATOR_ALLOW_UNCONFIGURED_ENV
-        + "=1 显式放行 unconfigured（服务化部署禁止）",
-        file=sys.stderr,
-    )
-    raise SystemExit(2)
-
-
 class ExportAuthNotReady(RuntimeError):
-    """请求期发现身份/准入配置缺失：由全局异常处理器映射成 503，而不是裸 500。"""
+    """请求期发现身份/准入装配缺失：由全局异常处理器映射成 503，而不是裸 500。"""
 
     code = "EXPORT_AUTH_NOT_READY"
 
@@ -150,7 +58,7 @@ _TOKEN_FORBIDDEN_RE = re.compile(r"[\x00-\x20\x7f]")
 def read_export_token() -> str:
     """读取导出准入令牌；未设置返回空串（= 未启用准入校验）。
 
-    令牌只证明「有准入」，不表示「是谁」：操作人仍只由 APP_EXPORT_OPERATOR_ID 决定，
+    令牌只证明「有准入」，不表示「是谁」：操作人来自每次请求的当前用户，
     两者在审计里分开记（operator / auth_mode）。取值含空白或控制字符、或超长一律
     SystemExit(2)：坏配置绝不退化成「配错了就当没配」。
     """
@@ -194,8 +102,6 @@ def resolve_export_auth() -> tuple[str, str]:
     return "", AUTH_MODE_DISABLED
 
 
-
-
 def assert_export_auth_ready(auth_mode: str, auth_token: str) -> None:
     """启动期最后一道闸：按最终装配结果复核准入配置，生产不允许 disabled 模式对外服务。
 
@@ -232,16 +138,12 @@ def export_normalize_enabled() -> bool:
 
 @dataclass(frozen=True)
 class Settings:
-    """运行期配置，全部来自环境变量。"""
+    """运行期配置，全部来自环境变量；不含任何操作人身份配置。"""
 
     database_url: str
     export_timezone: str
     auto_create_tables: bool
     template_path: str
-    #: 服务端操作人（审计 operator_id 的唯一来源）；请求头不参与判定
-    export_operator_id: str = DEFAULT_EXPORT_OPERATOR_ID
-    #: 操作人解析来源：env（显式配置）/ fallback_default（仅本地逃生开关放行 unconfigured）
-    export_operator_resolution: str = OPERATOR_RESOLUTION_ENV
     #: 导出准入令牌（只留在进程内存，不入库/不落日志/不进响应头）；空串 = 未启用
     export_auth_token: str = ""
     #: 准入模式：token（校验请求出示的令牌）/ disabled（非生产未配置，放行）
@@ -249,7 +151,6 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        operator_id, operator_resolution = resolve_export_operator()
         auth_token, auth_mode = resolve_export_auth()
         return cls(
             database_url=_env("APP_DATABASE_URL", "sqlite:///./data/event_plans.db"),
@@ -257,8 +158,6 @@ class Settings:
             auto_create_tables=_env("APP_AUTO_CREATE_TABLES", "1").lower()
             not in ("0", "false", "no"),
             template_path=_env("APP_EXPORT_TEMPLATE", ""),
-            export_operator_id=operator_id,
-            export_operator_resolution=operator_resolution,
             export_auth_token=auth_token,
             export_auth_mode=auth_mode,
         )

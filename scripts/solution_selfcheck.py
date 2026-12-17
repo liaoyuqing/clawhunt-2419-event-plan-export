@@ -39,7 +39,7 @@ def main() -> int:
 
     lines = [
         "# 正文自检（命令现算）",
-        "solution_file = solutions/<identity>/<pid>-v1.md（调用方传入的路径，日志只记文件名：%s）" % path.name,
+        "solution_file = solutions/<identity>/%s（调用方传入的路径，日志只记文件名）" % path.name,
         "CHAR_COUNT = %d" % len(text),
         "CJK_CHARS = %d" % cjk,
         "LIMIT = 10000",

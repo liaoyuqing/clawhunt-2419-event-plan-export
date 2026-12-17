@@ -1,5 +1,5 @@
 === Alembic 迁移自检（临时 SQLite 库，真实执行） ===
-started_at_utc = 2026-12-10T20:46:38.373136+00:00
+started_at_utc = 2026-12-17T11:24:44.994268+00:00
 APP_DATABASE_URL = sqlite:///<临时目录>/migration_check.db
 
 $ alembic upgrade head
@@ -35,12 +35,6 @@ $ alembic check
 No new upgrade operations detected.
 INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
 INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
-INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
-INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
-INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
-INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
-INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
-INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
 EXIT=0
 
 $ alembic downgrade base

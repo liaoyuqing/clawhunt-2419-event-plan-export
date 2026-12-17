@@ -23,13 +23,10 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# 取证脚本专用：import event_plan_export.main 会触发模块级 create_app；
-# 本脚本随后显式传入 DEMO_OPERATOR，这里先放行默认模块应用，服务化部署不设该变量。
-os.environ.setdefault("APP_EXPORT_OPERATOR_ALLOW_UNCONFIGURED", "1")
-
 from fastapi.testclient import TestClient  # noqa: E402
 
 from event_plan_export.config import Settings  # noqa: E402
+from event_plan_export.current_user import StubCurrentUserProvider  # noqa: E402
 from event_plan_export.db import Base, make_engine, make_session_factory  # noqa: E402
 from event_plan_export.demo_seed import (  # noqa: E402
     DEMO_EFFECTIVE_AT,
@@ -82,10 +79,11 @@ def _build(db_url: str, session_factory):
             export_timezone="Asia/Shanghai",
             auto_create_tables=False,
             template_path="",
-            export_operator_id=DEMO_OPERATOR,
             export_auth_token="",
             export_auth_mode="disabled",
-        )
+        ),
+        # 本取证脚本显式注入当前用户桩（模拟鉴权工单确认的用户）；每次请求都会重新 resolve
+        current_user_provider=StubCurrentUserProvider(DEMO_OPERATOR),
     )
     app.state.session_factory = session_factory
     app.state.export_service = EventPlanExportService(
